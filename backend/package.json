@@ -15,7 +15,6 @@
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
     "firebase-admin": "^13.0.2",
-    "puppeteer-core": "^26.2.0",
-    "twilio": "^6.4.1"
+    "puppeteer-core": "^26.2.0"
   }
 }

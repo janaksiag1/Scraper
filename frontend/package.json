@@ -9,7 +9,6 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "@twilio/voice-sdk": "^2.19.1",
     "agora-rtc-sdk-ng": "^4.24.10",
     "lucide-react": "^0.475.0",
     "react": "^19.0.0",

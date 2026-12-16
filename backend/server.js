@@ -6,7 +6,6 @@ import { UAE_STORES, TOP_LEVEL_CATEGORIES } from './stores.js';
 
 const require = createRequire(import.meta.url);
 const { RtcTokenBuilder, RtcRole } = require('agora-token');
-const twilio = require('twilio');
 
 const AGORA_APP_ID = process.env.AGORA_APP_ID || 'd8290b33fc7a491f9b67cad646e538a2';
 const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE || 'e385a96968ed4c1c8f0a18659a523d23';
@@ -29,7 +28,6 @@ const PORT = process.env.PORT || 4000;
 
 app.use(cors());
 app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
 
 // In-memory state synced with Firestore / local JSON
 let inventoryState = null;
@@ -247,54 +245,6 @@ app.get('/api/agora/token', (req, res) => {
   } catch (err) {
     res.status(500).json({ error: `Agora token generation failed: ${err.message}` });
   }
-});
-
-// Twilio Programmable Voice: Browser-to-Phone (PSTN) Calling
-app.get('/api/twilio/token', (req, res) => {
-  const accountSid = process.env.TWILIO_ACCOUNT_SID;
-  const apiKey = process.env.TWILIO_API_KEY || accountSid;
-  const apiSecret = process.env.TWILIO_API_SECRET || process.env.TWILIO_AUTH_TOKEN;
-  const twimlAppSid = process.env.TWILIO_TWIML_APP_SID;
-
-  if (!accountSid || !apiSecret || !twimlAppSid || !process.env.TWILIO_CALLER_ID) {
-    return res.status(503).json({
-      configured: false,
-      error:
-        'Direct SIM calling requires Twilio Voice credentials (TWILIO_ACCOUNT_SID, TWILIO_API_KEY, TWILIO_API_SECRET, TWILIO_TWIML_APP_SID, TWILIO_CALLER_ID) in Render.',
-    });
-  }
-
-  try {
-    const AccessToken = twilio.jwt.AccessToken;
-    const VoiceGrant = AccessToken.VoiceGrant;
-    const identity = `mallquik_agent_${Math.floor(Math.random() * 10000)}`;
-    const token = new AccessToken(accountSid, apiKey, apiSecret, { identity });
-    const voiceGrant = new VoiceGrant({
-      outgoingApplicationSid: twimlAppSid,
-      incomingAllow: false,
-    });
-    token.addGrant(voiceGrant);
-    res.json({ configured: true, token: token.toJwt(), identity });
-  } catch (err) {
-    res.status(500).json({ error: `Twilio token failed: ${err.message}` });
-  }
-});
-
-app.post('/api/twilio/voice', (req, res) => {
-  const VoiceResponse = twilio.twiml.VoiceResponse;
-  const twiml = new VoiceResponse();
-  const toNumber = String(req.body?.To || '').trim();
-  const callerId = process.env.TWILIO_CALLER_ID;
-
-  if (toNumber && callerId) {
-    const dial = twiml.dial({ callerId });
-    dial.number(toNumber);
-  } else {
-    twiml.say('Missing destination phone number or caller ID.');
-  }
-
-  res.type('text/xml');
-  res.send(twiml.toString());
 });
 
 app.get('/api/image-proxy', async (req, res) => {
