@@ -486,15 +486,33 @@ export default function App() {
       {/* TOP STICKY COMMAND BAR */}
       <header className="sticky top-0 z-40 border-b border-[#E5E5E5] bg-white/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          {/* Brand Title */}
-          <div className="flex items-center gap-4">
+          {/* Brand Logo & Title (Multi-Brand Ready) */}
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center bg-[#111111] text-white">
+              <svg viewBox="0 0 36 36" className="h-6 w-6" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path
+                  d="M6 27V11L13.5 20L21 11V27"
+                  stroke="currentColor"
+                  strokeWidth="2.4"
+                  strokeLinecap="square"
+                  strokeLinejoin="miter"
+                />
+                <path
+                  d="M25 14H30V27H25"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="square"
+                />
+                <circle cx="29" cy="9" r="3" fill="#34D399" />
+              </svg>
+            </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
                 <h1 className="font-editorial text-2xl font-bold tracking-[0.14em] text-[#111111]">
-                  ZARA UAE
+                  MALLQUIK
                 </h1>
-                <span className="hidden border-l border-[#D4D4D4] pl-2.5 text-[11px] font-semibold tracking-[0.18em] text-[#666666] uppercase sm:inline">
-                  Stock Monitor
+                <span className="hidden border-l border-[#D4D4D4] pl-2.5 text-[10px] font-semibold tracking-[0.18em] text-[#666666] uppercase sm:inline">
+                  Stock Checker • Zara UAE
                 </span>
               </div>
               <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#737373]">
