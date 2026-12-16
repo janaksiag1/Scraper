@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "zara-uae-monitor",
     "public": "frontend/dist",
     "ignore": [
       "firebase.json",
