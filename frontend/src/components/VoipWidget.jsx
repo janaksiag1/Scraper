@@ -1,8 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
-import { Phone, PhoneOff, Mic, MicOff, Users, Copy, Check, X } from 'lucide-react';
+import { Phone, PhoneOff, Mic, MicOff, Users, Copy, Check, X, MessageCircle } from 'lucide-react';
 
-AgoraRTC.setLogLevel(3); // Errors only in console
+AgoraRTC.setLogLevel(3);
 
 function formatCallTime(sec) {
   const m = Math.floor(sec / 60);
@@ -11,7 +11,11 @@ function formatCallTime(sec) {
 }
 
 export default function VoipWidget({ apiBase = '' }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return Boolean(params.get('room'));
+  });
+  const [calleePhone, setCalleePhone] = useState('');
   const [channel, setChannel] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('room') || 'mallquik-dubai-desk';
@@ -59,6 +63,12 @@ export default function VoipWidget({ apiBase = '' }) {
     setRemoteUsers([]);
     setMuted(false);
     setStatus('idle');
+  }
+
+  function getInviteUrl() {
+    const url = new URL(window.location.origin + window.location.pathname);
+    url.searchParams.set('room', channel.trim() || 'mallquik-dubai-desk');
+    return url.toString();
   }
 
   async function startCall(e) {
@@ -114,11 +124,17 @@ export default function VoipWidget({ apiBase = '' }) {
   }
 
   function copyRoomLink() {
-    const url = new URL(window.location.href);
-    url.searchParams.set('room', channel.trim() || 'mallquik-dubai-desk');
-    navigator.clipboard.writeText(url.toString());
+    navigator.clipboard.writeText(getInviteUrl());
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
+  }
+
+  function sendWhatsAppInvite() {
+    const cleanPhone = calleePhone.replace(/[^0-9]/g, '');
+    const inviteLink = getInviteUrl();
+    const text = encodeURIComponent(`Join my live MALLQUIK voice call: ${inviteLink}`);
+    const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${text}` : `https://wa.me/?text=${text}`;
+    window.open(waUrl, '_blank', 'noreferrer');
   }
 
   return (
@@ -134,7 +150,7 @@ export default function VoipWidget({ apiBase = '' }) {
             }`}
           />
           <Phone className="h-3.5 w-3.5" />
-          <span>{status === 'connected' ? `In Call (${formatCallTime(elapsedSec)})` : 'VoIP Store Call'}</span>
+          <span>{status === 'connected' ? `In Call (${formatCallTime(elapsedSec)})` : 'VoIP Call'}</span>
         </button>
       ) : (
         <div className="w-80 border border-[#111111] bg-white shadow-2xl">
@@ -157,7 +173,20 @@ export default function VoipWidget({ apiBase = '' }) {
               <form onSubmit={startCall} className="space-y-3">
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-[#525252] uppercase">
-                    Store / Desk Channel
+                    Person&apos;s Phone / WhatsApp (Optional)
+                  </label>
+                  <input
+                    type="tel"
+                    value={calleePhone}
+                    onChange={(e) => setCalleePhone(e.target.value)}
+                    placeholder="+971 50 123 4567"
+                    className="w-full border border-[#D4D4D4] bg-[#FAFAFA] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-[11px] font-semibold text-[#525252] uppercase">
+                    Call Room ID
                   </label>
                   <input
                     type="text"
@@ -181,7 +210,16 @@ export default function VoipWidget({ apiBase = '' }) {
                     className="inline-flex flex-1 items-center justify-center gap-2 bg-[#111111] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#2A2A2A] disabled:opacity-60"
                   >
                     <Phone className="h-3.5 w-3.5" />
-                    <span>{status === 'connecting' ? 'Connecting...' : 'Start Voice Call'}</span>
+                    <span>{status === 'connecting' ? 'Connecting...' : 'Join / Start Call'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={sendWhatsAppInvite}
+                    title="Send instant call link on WhatsApp"
+                    className="inline-flex items-center gap-1 border border-emerald-600 bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
+                    <span>Ring</span>
                   </button>
                   <button
                     type="button"
@@ -219,6 +257,13 @@ export default function VoipWidget({ apiBase = '' }) {
                   >
                     {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                     <span>{muted ? 'Unmute' : 'Mute'}</span>
+                  </button>
+                  <button
+                    onClick={sendWhatsAppInvite}
+                    title="Invite someone on WhatsApp"
+                    className="border border-emerald-600 bg-emerald-50 px-3 py-2 text-emerald-800 hover:bg-emerald-100"
+                  >
+                    <MessageCircle className="h-3.5 w-3.5" />
                   </button>
                   <button
                     onClick={copyRoomLink}
