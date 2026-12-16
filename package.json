@@ -1,0 +1,12 @@
+{
+  "name": "zara-uae-master-inventory",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "start:backend": "cd backend && npm start",
+    "build:frontend": "cd frontend && npm run build",
+    "sync:daily": "cd backend && npm run sync"
+  }
+}

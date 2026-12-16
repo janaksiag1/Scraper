@@ -1,0 +1,9 @@
+node_modules/
+*/node_modules/
+.DS_Store
+backend/.env
+backend/data/inventory.json
+backend/data/chrome_profile/
+backend/data/zara_session.json
+frontend/dist/
+*.log

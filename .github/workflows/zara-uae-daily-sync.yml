@@ -1,0 +1,47 @@
+name: Zara UAE Daily 8AM GST Stock Sync
+
+on:
+  schedule:
+    # 04:00 UTC = 08:00 AM GST (Dubai / UAE Time)
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'Sync scope (flagships or all)'
+        required: false
+        default: 'flagships'
+
+jobs:
+  sync-zara-uae:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm ci || npm install
+
+      - name: Run Zara UAE Master Catalog & Store Stock Sync
+        working-directory: backend
+        env:
+          FIREBASE_PROJECT_ID: device-streaming-aaef6022
+          FIREBASE_SERVICE_ACCOUNT_JSON: ${{ secrets.FIREBASE_SERVICE_ACCOUNT_JSON }}
+        run: node scraper.js --cli
+
+      - name: Commit updated local snapshot (if changed)
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add backend/data/inventory.json || true
+          git diff --staged --quiet || git commit -m "chore(sync): daily 08:00 AM GST Zara UAE inventory snapshot"
+          git push || true
