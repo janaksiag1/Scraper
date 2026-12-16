@@ -1,7 +1,14 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import { createRequire } from 'module';
 import { UAE_STORES, TOP_LEVEL_CATEGORIES } from './stores.js';
+
+const require = createRequire(import.meta.url);
+const { RtcTokenBuilder, RtcRole } = require('agora-token');
+
+const AGORA_APP_ID = process.env.AGORA_APP_ID || 'd8290b33fc7a491f9b67cad646e538a2';
+const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE || 'e385a96968ed4c1c8f0a18659a523d23';
 import {
   FIREBASE_PROJECT_ID,
   initFirebase,
@@ -209,6 +216,35 @@ app.get('/api/health', (req, res) => {
     totalProducts: inventoryState?.products?.length || 0,
     lastSyncedAt: inventoryState?.lastSyncedAt || null,
   });
+});
+
+app.get('/api/agora/token', (req, res) => {
+  const channel = String(req.query.channel || 'mallquik-dubai-desk').trim();
+  const uid = Number(req.query.uid) || Math.floor(Math.random() * 900000) + 100000;
+  const expirationTimeInSeconds = 3600;
+  const currentTimestamp = Math.floor(Date.now() / 1000);
+  const privilegeExpiredTs = currentTimestamp + expirationTimeInSeconds;
+
+  try {
+    const token = RtcTokenBuilder.buildTokenWithUid(
+      AGORA_APP_ID,
+      AGORA_APP_CERTIFICATE,
+      channel,
+      uid,
+      RtcRole.PUBLISHER,
+      privilegeExpiredTs,
+      privilegeExpiredTs
+    );
+    res.json({
+      appId: AGORA_APP_ID,
+      token,
+      channel,
+      uid,
+      expiresAt: privilegeExpiredTs,
+    });
+  } catch (err) {
+    res.status(500).json({ error: `Agora token generation failed: ${err.message}` });
+  }
 });
 
 app.get('/api/image-proxy', async (req, res) => {

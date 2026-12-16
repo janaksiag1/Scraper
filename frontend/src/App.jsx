@@ -24,6 +24,7 @@ import {
   Database,
 } from 'lucide-react';
 import { exportInventoryToCsv } from './utils/csvExport';
+import VoipWidget from './components/VoipWidget';
 
 const CATEGORY_TABS = [
   { id: 'All', label: 'All' },
@@ -1668,9 +1669,12 @@ export default function App() {
         </div>
       )}
 
+      {/* FLOATING VOIP STORE CALLING WIDGET */}
+      <VoipWidget apiBase={API_BASE} />
+
       {/* TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 border border-[#111111] bg-[#111111] px-4 py-2.5 text-xs font-medium text-white shadow-xl">
+        <div className="fixed bottom-20 right-5 z-50 border border-[#111111] bg-[#111111] px-4 py-2.5 text-xs font-medium text-white shadow-xl">
           {toast}
         </div>
       )}
