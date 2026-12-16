@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
-import { Phone, PhoneOff, Mic, MicOff, Users } from 'lucide-react';
+import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ShieldCheck } from 'lucide-react';
 
 AgoraRTC.setLogLevel(3);
 
@@ -12,13 +12,17 @@ function formatCallTime(sec) {
 
 export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-desk' }) {
   const [status, setStatus] = useState('idle'); // idle | connecting | connected | error | ended
+  const [endReason, setEndReason] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [muted, setMuted] = useState(false);
+  const [speakerOn, setSpeakerOn] = useState(true);
   const [remoteUsers, setRemoteUsers] = useState([]);
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const clientRef = useRef(null);
   const localTrackRef = useRef(null);
+  const remoteAudioTracksRef = useRef(new Map());
+  const hadRemotePeerRef = useRef(false);
 
   useEffect(() => {
     if (status !== 'connected') {
@@ -29,19 +33,39 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
     return () => clearInterval(timer);
   }, [status]);
 
+  // Poll backend call status so if creator cuts the call, customer side ends immediately
+  useEffect(() => {
+    if (status !== 'connecting' && status !== 'connected') return;
+    const poller = setInterval(async () => {
+      try {
+        const res = await fetch(`${apiBase}/api/call/status?room=${encodeURIComponent(room)}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ended) {
+            cleanupCall(true, 'Call ended by MALLQUIK Desk');
+          }
+        }
+      } catch {
+        // ignore network hiccups
+      }
+    }, 2000);
+    return () => clearInterval(poller);
+  }, [status, apiBase, room]);
+
   useEffect(() => {
     return () => {
       cleanupCall(false);
     };
   }, []);
 
-  async function cleanupCall(markEnded = true) {
+  async function cleanupCall(markEnded = true, reason = 'Call Ended') {
     try {
       if (localTrackRef.current) {
         localTrackRef.current.stop();
         localTrackRef.current.close();
         localTrackRef.current = null;
       }
+      remoteAudioTracksRef.current.clear();
       if (clientRef.current) {
         await clientRef.current.leave();
         clientRef.current.removeAllListeners();
@@ -50,16 +74,35 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
     } catch {
       // ignore cleanup errors
     }
+    hadRemotePeerRef.current = false;
     setRemoteUsers([]);
     setMuted(false);
-    setStatus(markEnded ? 'ended' : 'idle');
+    setSpeakerOn(true);
+    if (markEnded) {
+      setEndReason(reason);
+      setStatus('ended');
+    } else {
+      setStatus('idle');
+    }
   }
 
   async function joinVoiceCall() {
     setStatus('connecting');
     setErrorMsg('');
+    setEndReason('');
 
     try {
+      // Check if room was already ended before joining
+      const stRes = await fetch(`${apiBase}/api/call/status?room=${encodeURIComponent(room)}`);
+      if (stRes.ok) {
+        const stData = await stRes.json();
+        if (stData.ended) {
+          setEndReason('This call link has already ended.');
+          setStatus('ended');
+          return;
+        }
+      }
+
       const tokenRes = await fetch(`${apiBase}/api/agora/token?channel=${encodeURIComponent(room)}`);
       if (!tokenRes.ok) {
         throw new Error('Could not connect to voice server');
@@ -71,18 +114,30 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
 
       client.on('user-published', async (user, mediaType) => {
         await client.subscribe(user, mediaType);
+        hadRemotePeerRef.current = true;
         if (mediaType === 'audio' && user.audioTrack) {
+          remoteAudioTracksRef.current.set(user.uid, user.audioTrack);
+          user.audioTrack.setVolume(speakerOn ? 100 : 0);
           user.audioTrack.play();
         }
         setRemoteUsers((prev) => (prev.includes(user.uid) ? prev : [...prev, user.uid]));
       });
 
       client.on('user-unpublished', (user) => {
+        remoteAudioTracksRef.current.delete(user.uid);
         setRemoteUsers((prev) => prev.filter((id) => id !== user.uid));
       });
 
       client.on('user-left', (user) => {
-        setRemoteUsers((prev) => prev.filter((id) => id !== user.uid));
+        remoteAudioTracksRef.current.delete(user.uid);
+        setRemoteUsers((prev) => {
+          const next = prev.filter((id) => id !== user.uid);
+          // When creator leaves the 1-on-1 call, end call on customer side too
+          if (hadRemotePeerRef.current && next.length === 0) {
+            setTimeout(() => cleanupCall(true, 'Call ended by MALLQUIK Desk'), 300);
+          }
+          return next;
+        });
       });
 
       await client.join(appId, room, token, uid);
@@ -105,85 +160,130 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
     setMuted(next);
   }
 
+  function toggleSpeaker() {
+    const next = !speakerOn;
+    setSpeakerOn(next);
+    for (const track of remoteAudioTracksRef.current.values()) {
+      track.setVolume(next ? 100 : 0);
+    }
+  }
+
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[#FAFAFA] p-4 text-[#111111]">
-      <div className="w-full max-w-sm border border-[#111111] bg-white shadow-2xl">
-        <div className="border-b border-[#E5E5E5] bg-[#111111] px-6 py-5 text-center text-white">
-          <div className="font-editorial text-2xl font-bold tracking-[0.16em]">MALLQUIK</div>
-          <div className="mt-1 text-[10px] font-semibold tracking-[0.2em] text-neutral-300 uppercase">
-            Live Voice Call
-          </div>
+    <div className="flex min-h-screen items-center justify-center bg-[#09090B] p-4 text-white">
+      <div className="flex w-full max-w-sm flex-col justify-between rounded-3xl border border-white/10 bg-gradient-to-b from-[#16161A] to-[#0C0C0E] p-7 shadow-2xl min-h-[540px]">
+        {/* Top Encrypted Badge */}
+        <div className="flex items-center justify-between text-[11px] text-neutral-400">
+          <span className="inline-flex items-center gap-1.5">
+            <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
+            <span>HD Encrypted Voice</span>
+          </span>
+          <span className="font-mono-code text-[10px] text-neutral-500">#{room}</span>
         </div>
 
-        <div className="p-6 text-center">
-          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full border border-[#E5E5E5] bg-[#FAFAFA]">
-            <Phone
-              className={`h-7 w-7 ${
-                status === 'connected' ? 'animate-pulse text-emerald-600' : 'text-[#111111]'
-              }`}
-            />
+        {/* Center Caller Avatar & Status */}
+        <div className="my-8 flex flex-col items-center text-center">
+          <div className="relative flex h-28 w-28 items-center justify-center">
+            {(status === 'idle' || status === 'connecting' || status === 'connected') && (
+              <span
+                className={`absolute inset-0 rounded-full border ${
+                  status === 'connected'
+                    ? 'animate-ping border-emerald-500/30'
+                    : 'animate-pulse border-white/20'
+                }`}
+              />
+            )}
+            <div className="flex h-24 w-24 items-center justify-center rounded-full border border-white/15 bg-[#1F1F25] shadow-inner">
+              <span className="font-editorial text-3xl font-bold tracking-widest text-white">M</span>
+            </div>
           </div>
 
-          <div className="mt-4 text-xs font-medium text-[#737373]">Channel</div>
-          <div className="mt-0.5 font-mono-code text-sm font-bold text-[#111111]">{room}</div>
+          <h1 className="mt-5 font-editorial text-2xl font-bold tracking-[0.14em] text-white">
+            MALLQUIK DESK
+          </h1>
 
-          {status === 'connected' && (
-            <div className="mt-4 border border-emerald-200 bg-emerald-50 py-2.5">
-              <div className="font-mono-code text-lg font-bold text-emerald-800">
-                {formatCallTime(elapsedSec)}
+          <div className="mt-2 text-xs font-medium">
+            {status === 'idle' && <span className="text-neutral-300">Incoming Voice Call...</span>}
+            {status === 'connecting' && <span className="text-amber-400">Connecting HD Audio...</span>}
+            {status === 'connected' && (
+              <div className="flex flex-col items-center gap-1">
+                <span className="font-mono-code text-base font-semibold text-emerald-400">
+                  {formatCallTime(elapsedSec)}
+                </span>
+                <span className="text-[11px] text-neutral-400">
+                  {remoteUsers.length > 0 ? 'Connected • Speaking' : 'Waiting for desk to join...'}
+                </span>
               </div>
-              <div className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700">
-                <Users className="h-3.5 w-3.5" />
-                <span>{remoteUsers.length + 1} connected</span>
-              </div>
-            </div>
-          )}
-
-          {status === 'ended' && (
-            <div className="mt-4 border border-[#E5E5E5] bg-[#FAFAFA] py-2.5 text-xs font-medium text-[#525252]">
-              Call ended.
-            </div>
-          )}
+            )}
+            {status === 'ended' && (
+              <span className="text-rose-400">{endReason || 'Call Ended'}</span>
+            )}
+          </div>
 
           {errorMsg && (
-            <div className="mt-4 border border-rose-200 bg-rose-50 p-2.5 text-xs text-rose-800">
+            <div className="mt-4 w-full rounded-xl border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
               {errorMsg}
             </div>
           )}
+        </div>
 
-          <div className="mt-6 flex gap-2.5">
-            {status !== 'connected' ? (
+        {/* Bottom Phone-Style Controls */}
+        <div className="pb-2">
+          {status !== 'connected' ? (
+            <div className="flex items-center justify-center gap-6">
               <button
                 onClick={joinVoiceCall}
                 disabled={status === 'connecting'}
-                className="inline-flex w-full items-center justify-center gap-2 bg-[#111111] px-4 py-3 text-xs font-semibold text-white transition hover:bg-[#2A2A2A] disabled:opacity-60"
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/30 transition hover:scale-105 hover:bg-emerald-400 disabled:opacity-60"
+                title="Answer / Join Voice Call"
               >
-                <Phone className="h-4 w-4" />
-                <span>{status === 'connecting' ? 'Connecting...' : 'Answer / Join Voice Call'}</span>
+                <Phone className="h-7 w-7" />
               </button>
-            ) : (
-              <>
-                <button
-                  onClick={toggleMute}
-                  className={`inline-flex flex-1 items-center justify-center gap-1.5 border px-4 py-3 text-xs font-semibold ${
+            </div>
+          ) : (
+            <div className="flex items-center justify-around">
+              <button
+                onClick={toggleMute}
+                className="flex flex-col items-center gap-1.5"
+              >
+                <span
+                  className={`flex h-14 w-14 items-center justify-center rounded-full border transition ${
                     muted
-                      ? 'border-amber-300 bg-amber-50 text-amber-900'
-                      : 'border-[#D4D4D4] bg-white text-[#111111] hover:border-[#111111]'
+                      ? 'border-white bg-white text-[#111111]'
+                      : 'border-white/15 bg-white/10 text-white hover:bg-white/20'
                   }`}
                 >
-                  {muted ? <MicOff className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
-                  <span>{muted ? 'Unmute' : 'Mute'}</span>
-                </button>
-                <button
-                  onClick={() => cleanupCall(true)}
-                  className="inline-flex flex-1 items-center justify-center gap-1.5 bg-rose-600 px-4 py-3 text-xs font-semibold text-white hover:bg-rose-700"
+                  {muted ? <MicOff className="h-5 w-5" /> : <Mic className="h-5 w-5" />}
+                </span>
+                <span className="text-[11px] text-neutral-300">{muted ? 'Unmute' : 'Mute'}</span>
+              </button>
+
+              <button
+                onClick={() => cleanupCall(true, 'Call Ended')}
+                className="flex flex-col items-center gap-1.5"
+              >
+                <span className="flex h-16 w-16 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg shadow-rose-600/35 transition hover:scale-105 hover:bg-rose-500">
+                  <PhoneOff className="h-6 w-6" />
+                </span>
+                <span className="text-[11px] text-rose-300">End</span>
+              </button>
+
+              <button
+                onClick={toggleSpeaker}
+                className="flex flex-col items-center gap-1.5"
+              >
+                <span
+                  className={`flex h-14 w-14 items-center justify-center rounded-full border transition ${
+                    !speakerOn
+                      ? 'border-amber-400 bg-amber-400/20 text-amber-300'
+                      : 'border-white/15 bg-white/10 text-white hover:bg-white/20'
+                  }`}
                 >
-                  <PhoneOff className="h-4 w-4" />
-                  <span>End Call</span>
-                </button>
-              </>
-            )}
-          </div>
+                  {speakerOn ? <Volume2 className="h-5 w-5" /> : <VolumeX className="h-5 w-5" />}
+                </span>
+                <span className="text-[11px] text-neutral-300">{speakerOn ? 'Speaker' : 'Muted Spk'}</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
     </div>

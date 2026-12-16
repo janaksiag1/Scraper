@@ -247,6 +247,29 @@ app.get('/api/agora/token', (req, res) => {
   }
 });
 
+// Call room lifecycle so ending a call by creator ends it for both sides
+const endedCallRooms = new Map();
+
+app.post('/api/call/start', (req, res) => {
+  const room = String(req.body?.room || '').trim();
+  if (room) endedCallRooms.delete(room);
+  res.json({ ok: true, room });
+});
+
+app.post('/api/call/end', (req, res) => {
+  const room = String(req.body?.room || '').trim();
+  if (room) endedCallRooms.set(room, Date.now());
+  res.json({ ok: true, room, ended: true });
+});
+
+app.get('/api/call/status', (req, res) => {
+  const room = String(req.query.room || '').trim();
+  const endedAt = endedCallRooms.get(room) || null;
+  // Expire ended flag after 10 minutes
+  const ended = Boolean(endedAt && Date.now() - endedAt < 10 * 60 * 1000);
+  res.json({ room, ended });
+});
+
 app.get('/api/image-proxy', async (req, res) => {
   const targetUrl = String(req.query.url || '');
   if (!targetUrl.startsWith('https://static.zara.net/')) {

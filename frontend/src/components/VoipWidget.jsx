@@ -29,6 +29,7 @@ export default function VoipWidget({ apiBase = '' }) {
 
   const clientRef = useRef(null);
   const localTrackRef = useRef(null);
+  const hadRemotePeerRef = useRef(false);
 
   useEffect(() => {
     if (status !== 'connected') {
@@ -45,7 +46,18 @@ export default function VoipWidget({ apiBase = '' }) {
     };
   }, []);
 
-  async function cleanupCall() {
+  async function cleanupCall(notifyEnd = false) {
+    if (notifyEnd) {
+      try {
+        await fetch(`${apiBase}/api/call/end`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ room: channel.trim() || 'mallquik-dubai-desk' }),
+        });
+      } catch {
+        // ignore
+      }
+    }
     try {
       if (localTrackRef.current) {
         localTrackRef.current.stop();
@@ -60,6 +72,7 @@ export default function VoipWidget({ apiBase = '' }) {
     } catch {
       // ignore cleanup errors
     }
+    hadRemotePeerRef.current = false;
     setRemoteUsers([]);
     setMuted(false);
     setStatus('idle');
@@ -78,6 +91,12 @@ export default function VoipWidget({ apiBase = '' }) {
     setErrorMsg('');
 
     try {
+      await fetch(`${apiBase}/api/call/start`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room }),
+      }).catch(() => {});
+
       const tokenRes = await fetch(`${apiBase}/api/agora/token?channel=${encodeURIComponent(room)}`);
       if (!tokenRes.ok) {
         throw new Error('Could not get VoIP call token from server');
@@ -89,6 +108,7 @@ export default function VoipWidget({ apiBase = '' }) {
 
       client.on('user-published', async (user, mediaType) => {
         await client.subscribe(user, mediaType);
+        hadRemotePeerRef.current = true;
         if (mediaType === 'audio' && user.audioTrack) {
           user.audioTrack.play();
         }
@@ -100,7 +120,13 @@ export default function VoipWidget({ apiBase = '' }) {
       });
 
       client.on('user-left', (user) => {
-        setRemoteUsers((prev) => prev.filter((id) => id !== user.uid));
+        setRemoteUsers((prev) => {
+          const next = prev.filter((id) => id !== user.uid);
+          if (hadRemotePeerRef.current && next.length === 0) {
+            setTimeout(() => cleanupCall(true), 300);
+          }
+          return next;
+        });
       });
 
       await client.join(appId, room, token, uid);
@@ -273,7 +299,7 @@ export default function VoipWidget({ apiBase = '' }) {
                     {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                   </button>
                   <button
-                    onClick={cleanupCall}
+                    onClick={() => cleanupCall(true)}
                     className="inline-flex items-center justify-center gap-1.5 bg-rose-600 px-3 py-2 text-xs font-semibold text-white hover:bg-rose-700"
                   >
                     <PhoneOff className="h-3.5 w-3.5" />
