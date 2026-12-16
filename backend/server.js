@@ -247,27 +247,94 @@ app.get('/api/agora/token', (req, res) => {
   }
 });
 
-// Call room lifecycle so ending a call by creator ends it for both sides
-const endedCallRooms = new Map();
+// Call room lifecycle + real-time incoming callback ringing
+const callRooms = new Map(); // room -> { state: 'idle'|'ringing'|'active'|'ended', callerLabel, reason, updatedAt }
+const callSseClients = new Set();
+
+function broadcastCallUpdate() {
+  const ringing = [];
+  const now = Date.now();
+  for (const [room, info] of callRooms.entries()) {
+    if (info.state === 'ringing' && now - info.updatedAt < 120000) {
+      ringing.push({ room, ...info });
+    }
+  }
+  const payload = `data: ${JSON.stringify({ ringing })}\n\n`;
+  for (const res of callSseClients) {
+    res.write(payload);
+  }
+}
+
+app.get('/api/call/stream', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+  callSseClients.add(res);
+  broadcastCallUpdate();
+  req.on('close', () => callSseClients.delete(res));
+});
+
+app.get('/api/call/incoming', (req, res) => {
+  const ringing = [];
+  const now = Date.now();
+  for (const [room, info] of callRooms.entries()) {
+    if (info.state === 'ringing' && now - info.updatedAt < 120000) {
+      ringing.push({ room, ...info });
+    }
+  }
+  res.json({ ringing });
+});
 
 app.post('/api/call/start', (req, res) => {
   const room = String(req.body?.room || '').trim();
-  if (room) endedCallRooms.delete(room);
+  if (room) {
+    callRooms.set(room, { state: 'active', callerLabel: 'Host', updatedAt: Date.now() });
+    broadcastCallUpdate();
+  }
   res.json({ ok: true, room });
+});
+
+app.post('/api/call/ring', (req, res) => {
+  const room = String(req.body?.room || '').trim();
+  const callerLabel = String(req.body?.callerLabel || 'Customer').trim();
+  if (room) {
+    callRooms.set(room, { state: 'ringing', callerLabel, updatedAt: Date.now() });
+    broadcastCallUpdate();
+  }
+  res.json({ ok: true, room, state: 'ringing' });
+});
+
+app.post('/api/call/accept', (req, res) => {
+  const room = String(req.body?.room || '').trim();
+  if (room) {
+    callRooms.set(room, { state: 'active', callerLabel: 'Connected', updatedAt: Date.now() });
+    broadcastCallUpdate();
+  }
+  res.json({ ok: true, room, state: 'active' });
 });
 
 app.post('/api/call/end', (req, res) => {
   const room = String(req.body?.room || '').trim();
-  if (room) endedCallRooms.set(room, Date.now());
+  const reason = String(req.body?.reason || 'Call Ended').trim();
+  if (room) {
+    callRooms.set(room, { state: 'ended', reason, updatedAt: Date.now() });
+    broadcastCallUpdate();
+  }
   res.json({ ok: true, room, ended: true });
 });
 
 app.get('/api/call/status', (req, res) => {
   const room = String(req.query.room || '').trim();
-  const endedAt = endedCallRooms.get(room) || null;
-  // Expire ended flag after 10 minutes
-  const ended = Boolean(endedAt && Date.now() - endedAt < 10 * 60 * 1000);
-  res.json({ room, ended });
+  const info = callRooms.get(room);
+  const isFresh = info && Date.now() - info.updatedAt < 10 * 60 * 1000;
+  const state = isFresh ? info.state : 'idle';
+  res.json({
+    room,
+    state,
+    ended: state === 'ended',
+    reason: info?.reason || 'Call Ended',
+  });
 });
 
 app.get('/api/image-proxy', async (req, res) => {

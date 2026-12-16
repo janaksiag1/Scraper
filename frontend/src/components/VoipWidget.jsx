@@ -1,6 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
-import { Phone, PhoneOff, Mic, MicOff, Users, Copy, Check, X, MessageCircle } from 'lucide-react';
+import {
+  Phone,
+  PhoneOff,
+  PhoneIncoming,
+  Mic,
+  MicOff,
+  Users,
+  Copy,
+  Check,
+  X,
+  MessageCircle,
+} from 'lucide-react';
 
 AgoraRTC.setLogLevel(3);
 
@@ -11,10 +22,7 @@ function formatCallTime(sec) {
 }
 
 export default function VoipWidget({ apiBase = '' }) {
-  const [open, setOpen] = useState(() => {
-    const params = new URLSearchParams(window.location.search);
-    return Boolean(params.get('room'));
-  });
+  const [open, setOpen] = useState(false);
   const [calleePhone, setCalleePhone] = useState('');
   const [channel, setChannel] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -26,10 +34,13 @@ export default function VoipWidget({ apiBase = '' }) {
   const [remoteUsers, setRemoteUsers] = useState([]);
   const [elapsedSec, setElapsedSec] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [incomingCall, setIncomingCall] = useState(null); // { room, callerLabel }
 
   const clientRef = useRef(null);
   const localTrackRef = useRef(null);
   const hadRemotePeerRef = useRef(false);
+  const ringIntervalRef = useRef(null);
+  const audioCtxRef = useRef(null);
 
   useEffect(() => {
     if (status !== 'connected') {
@@ -40,23 +51,110 @@ export default function VoipWidget({ apiBase = '' }) {
     return () => clearInterval(timer);
   }, [status]);
 
+  // Listen for incoming callbacks over SSE + polling fallback
   useEffect(() => {
-    return () => {
-      cleanupCall();
+    const handleIncomingList = (ringing = []) => {
+      if (status === 'connected' || status === 'connecting') return;
+      if (ringing.length > 0) {
+        setIncomingCall(ringing[0]);
+      } else {
+        setIncomingCall(null);
+      }
     };
-  }, []);
 
-  async function cleanupCall(notifyEnd = false) {
-    if (notifyEnd) {
+    const evt = new EventSource(`${apiBase}/api/call/stream`);
+    evt.onmessage = (e) => {
       try {
-        await fetch(`${apiBase}/api/call/end`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ room: channel.trim() || 'mallquik-dubai-desk' }),
-        });
+        const data = JSON.parse(e.data);
+        handleIncomingList(data.ringing || []);
       } catch {
         // ignore
       }
+    };
+
+    const poll = setInterval(async () => {
+      try {
+        const res = await fetch(`${apiBase}/api/call/incoming`);
+        if (res.ok) {
+          const data = await res.json();
+          handleIncomingList(data.ringing || []);
+        }
+      } catch {
+        // ignore
+      }
+    }, 3000);
+
+    return () => {
+      evt.close();
+      clearInterval(poll);
+    };
+  }, [apiBase, status]);
+
+  // Audible Web Audio API Ringtone while incomingCall is active
+  useEffect(() => {
+    function playToneBurst() {
+      try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!audioCtxRef.current) {
+          audioCtxRef.current = new AudioCtx();
+        }
+        const ctx = audioCtxRef.current;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
+        const now = ctx.currentTime;
+        const osc1 = ctx.createOscillator();
+        const osc2 = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc1.type = 'sine';
+        osc2.type = 'sine';
+        osc1.frequency.setValueAtTime(440, now);
+        osc2.frequency.setValueAtTime(480, now);
+        gain.gain.setValueAtTime(0.08, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
+        osc1.connect(gain);
+        osc2.connect(gain);
+        gain.connect(ctx.destination);
+        osc1.start(now);
+        osc2.start(now);
+        osc1.stop(now + 0.75);
+        osc2.stop(now + 0.75);
+      } catch {
+        // ignore autoplay restrictions before user gesture
+      }
+    }
+
+    if (incomingCall && status === 'idle') {
+      playToneBurst();
+      ringIntervalRef.current = setInterval(playToneBurst, 2000);
+    } else if (ringIntervalRef.current) {
+      clearInterval(ringIntervalRef.current);
+      ringIntervalRef.current = null;
+    }
+
+    return () => {
+      if (ringIntervalRef.current) {
+        clearInterval(ringIntervalRef.current);
+        ringIntervalRef.current = null;
+      }
+    };
+  }, [incomingCall, status]);
+
+  useEffect(() => {
+    return () => {
+      cleanupCall(false);
+    };
+  }, []);
+
+  async function cleanupCall(notifyEnd = false, roomOverride = null) {
+    const targetRoom = roomOverride || channel.trim() || 'mallquik-dubai-desk';
+    if (notifyEnd) {
+      fetch(`${apiBase}/api/call/end`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room: targetRoom, reason: 'Call ended by MALLQUIK Desk' }),
+      }).catch(() => {});
     }
     try {
       if (localTrackRef.current) {
@@ -84,20 +182,21 @@ export default function VoipWidget({ apiBase = '' }) {
     return url.toString();
   }
 
-  async function startCall(e) {
-    if (e) e.preventDefault();
-    const room = channel.trim() || 'mallquik-dubai-desk';
+  async function joinRoom(targetRoom, isAnswer = false) {
+    setChannel(targetRoom);
+    setIncomingCall(null);
+    setOpen(true);
     setStatus('connecting');
     setErrorMsg('');
 
     try {
-      await fetch(`${apiBase}/api/call/start`, {
+      await fetch(`${apiBase}/api/call/${isAnswer ? 'accept' : 'start'}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ room }),
+        body: JSON.stringify({ room: targetRoom }),
       }).catch(() => {});
 
-      const tokenRes = await fetch(`${apiBase}/api/agora/token?channel=${encodeURIComponent(room)}`);
+      const tokenRes = await fetch(`${apiBase}/api/agora/token?channel=${encodeURIComponent(targetRoom)}`);
       if (!tokenRes.ok) {
         throw new Error('Could not get VoIP call token from server');
       }
@@ -123,23 +222,40 @@ export default function VoipWidget({ apiBase = '' }) {
         setRemoteUsers((prev) => {
           const next = prev.filter((id) => id !== user.uid);
           if (hadRemotePeerRef.current && next.length === 0) {
-            setTimeout(() => cleanupCall(true), 300);
+            setTimeout(() => cleanupCall(true, targetRoom), 300);
           }
           return next;
         });
       });
 
-      await client.join(appId, room, token, uid);
+      await client.join(appId, targetRoom, token, uid);
       const micTrack = await AgoraRTC.createMicrophoneAudioTrack();
       localTrackRef.current = micTrack;
       await client.publish([micTrack]);
 
       setStatus('connected');
     } catch (err) {
-      await cleanupCall();
+      await cleanupCall(false, targetRoom);
       setStatus('error');
       setErrorMsg(err?.message || 'Microphone or VoIP connection failed.');
     }
+  }
+
+  async function startCall(e) {
+    if (e) e.preventDefault();
+    const room = channel.trim() || 'mallquik-dubai-desk';
+    await joinRoom(room, false);
+  }
+
+  async function declineIncoming() {
+    if (!incomingCall) return;
+    const targetRoom = incomingCall.room;
+    setIncomingCall(null);
+    await fetch(`${apiBase}/api/call/end`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ room: targetRoom, reason: 'Call Declined' }),
+    }).catch(() => {});
   }
 
   async function toggleMute() {
@@ -158,9 +274,45 @@ export default function VoipWidget({ apiBase = '' }) {
   function sendWhatsAppInvite() {
     const cleanPhone = calleePhone.replace(/[^0-9]/g, '');
     const inviteLink = getInviteUrl();
-    const text = encodeURIComponent(`Join my live MALLQUIK voice call: ${inviteLink}`);
+    const text = encodeURIComponent(`Join or call me back on MALLQUIK Voice: ${inviteLink}`);
     const waUrl = cleanPhone ? `https://wa.me/${cleanPhone}?text=${text}` : `https://wa.me/?text=${text}`;
     window.open(waUrl, '_blank', 'noreferrer');
+  }
+
+  // Incoming Call Popup Card (always visible even if widget was closed)
+  if (incomingCall && status === 'idle') {
+    return (
+      <div className="fixed bottom-5 right-5 z-50 w-80 overflow-hidden rounded-2xl border border-emerald-500/40 bg-[#111111] p-4 text-white shadow-2xl">
+        <div className="flex items-center gap-3">
+          <div className="flex h-11 w-11 shrink-0 animate-bounce items-center justify-center rounded-full bg-emerald-500 text-white">
+            <PhoneIncoming className="h-5 w-5" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+              Incoming Call Back
+            </div>
+            <div className="truncate text-sm font-bold">{incomingCall.callerLabel || 'Customer'}</div>
+            <div className="truncate font-mono-code text-[10px] text-neutral-400">#{incomingCall.room}</div>
+          </div>
+        </div>
+        <div className="mt-4 flex gap-2.5">
+          <button
+            onClick={() => joinRoom(incomingCall.room, true)}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-emerald-500 px-3 py-2.5 text-xs font-semibold text-white hover:bg-emerald-400"
+          >
+            <Phone className="h-3.5 w-3.5" />
+            <span>Answer</span>
+          </button>
+          <button
+            onClick={declineIncoming}
+            className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-2.5 text-xs font-semibold text-white hover:bg-rose-500"
+          >
+            <PhoneOff className="h-3.5 w-3.5" />
+            <span>Decline</span>
+          </button>
+        </div>
+      </div>
+    );
   }
 
   return (

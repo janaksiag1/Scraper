@@ -11,7 +11,7 @@ function formatCallTime(sec) {
 }
 
 export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-desk' }) {
-  const [status, setStatus] = useState('idle'); // idle | connecting | connected | error | ended
+  const [status, setStatus] = useState('idle'); // idle | ringing | connected | error | ended
   const [endReason, setEndReason] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [muted, setMuted] = useState(false);
@@ -23,6 +23,7 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
   const localTrackRef = useRef(null);
   const remoteAudioTracksRef = useRef(new Map());
   const hadRemotePeerRef = useRef(false);
+  const callStartedAtRef = useRef(0);
 
   useEffect(() => {
     if (status !== 'connected') {
@@ -33,16 +34,17 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
     return () => clearInterval(timer);
   }, [status]);
 
-  // Poll backend call status so if creator cuts the call, customer side ends immediately
+  // Poll backend call status so if creator declines or cuts the call, customer side ends immediately
   useEffect(() => {
-    if (status !== 'connecting' && status !== 'connected') return;
+    if (status !== 'ringing' && status !== 'connected') return;
     const poller = setInterval(async () => {
       try {
         const res = await fetch(`${apiBase}/api/call/status?room=${encodeURIComponent(room)}`);
         if (res.ok) {
           const data = await res.json();
-          if (data.ended) {
-            cleanupCall(true, 'Call ended by MALLQUIK Desk');
+          // Ignore stale ended state within first 1.5s of initiating a fresh callback
+          if (data.ended && Date.now() - callStartedAtRef.current > 1500) {
+            cleanupCall(true, data.reason || 'Call ended by MALLQUIK Desk', false);
           }
         }
       } catch {
@@ -54,11 +56,19 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
 
   useEffect(() => {
     return () => {
-      cleanupCall(false);
+      cleanupCall(false, '', false);
     };
   }, []);
 
-  async function cleanupCall(markEnded = true, reason = 'Call Ended') {
+  async function cleanupCall(markEnded = true, reason = 'Call Ended', notifyServer = false) {
+    if (notifyServer) {
+      fetch(`${apiBase}/api/call/end`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room, reason }),
+      }).catch(() => {});
+    }
+
     try {
       if (localTrackRef.current) {
         localTrackRef.current.stop();
@@ -86,22 +96,19 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
     }
   }
 
-  async function joinVoiceCall() {
-    setStatus('connecting');
+  async function joinOrRingCall() {
+    callStartedAtRef.current = Date.now();
+    setStatus('ringing');
     setErrorMsg('');
     setEndReason('');
 
     try {
-      // Check if room was already ended before joining
-      const stRes = await fetch(`${apiBase}/api/call/status?room=${encodeURIComponent(room)}`);
-      if (stRes.ok) {
-        const stData = await stRes.json();
-        if (stData.ended) {
-          setEndReason('This call link has already ended.');
-          setStatus('ended');
-          return;
-        }
-      }
+      // Ring the creator's dashboard immediately
+      await fetch(`${apiBase}/api/call/ring`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ room, callerLabel: 'Customer Callback' }),
+      }).catch(() => {});
 
       const tokenRes = await fetch(`${apiBase}/api/agora/token?channel=${encodeURIComponent(room)}`);
       if (!tokenRes.ok) {
@@ -115,6 +122,7 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
       client.on('user-published', async (user, mediaType) => {
         await client.subscribe(user, mediaType);
         hadRemotePeerRef.current = true;
+        setStatus('connected');
         if (mediaType === 'audio' && user.audioTrack) {
           remoteAudioTracksRef.current.set(user.uid, user.audioTrack);
           user.audioTrack.setVolume(speakerOn ? 100 : 0);
@@ -132,9 +140,8 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
         remoteAudioTracksRef.current.delete(user.uid);
         setRemoteUsers((prev) => {
           const next = prev.filter((id) => id !== user.uid);
-          // When creator leaves the 1-on-1 call, end call on customer side too
           if (hadRemotePeerRef.current && next.length === 0) {
-            setTimeout(() => cleanupCall(true, 'Call ended by MALLQUIK Desk'), 300);
+            setTimeout(() => cleanupCall(true, 'Call ended by MALLQUIK Desk', false), 300);
           }
           return next;
         });
@@ -145,9 +152,13 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
       localTrackRef.current = micTrack;
       await client.publish([micTrack]);
 
-      setStatus('connected');
+      // If host is already in the room, transition to connected right away
+      if (client.remoteUsers && client.remoteUsers.length > 0) {
+        hadRemotePeerRef.current = true;
+        setStatus('connected');
+      }
     } catch (err) {
-      await cleanupCall(false);
+      await cleanupCall(false, '', true);
       setStatus('error');
       setErrorMsg(err?.message || 'Microphone access or connection failed.');
     }
@@ -168,9 +179,11 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
     }
   }
 
+  const isInCallFlow = status === 'ringing' || status === 'connected';
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-[#09090B] p-4 text-white">
-      <div className="flex w-full max-w-sm flex-col justify-between rounded-3xl border border-white/10 bg-gradient-to-b from-[#16161A] to-[#0C0C0E] p-7 shadow-2xl min-h-[540px]">
+      <div className="flex min-h-[540px] w-full max-w-sm flex-col justify-between rounded-3xl border border-white/10 bg-gradient-to-b from-[#16161A] to-[#0C0C0E] p-7 shadow-2xl">
         {/* Top Encrypted Badge */}
         <div className="flex items-center justify-between text-[11px] text-neutral-400">
           <span className="inline-flex items-center gap-1.5">
@@ -183,11 +196,13 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
         {/* Center Caller Avatar & Status */}
         <div className="my-8 flex flex-col items-center text-center">
           <div className="relative flex h-28 w-28 items-center justify-center">
-            {(status === 'idle' || status === 'connecting' || status === 'connected') && (
+            {(status === 'idle' || status === 'ringing' || status === 'connected') && (
               <span
                 className={`absolute inset-0 rounded-full border ${
                   status === 'connected'
                     ? 'animate-ping border-emerald-500/30'
+                    : status === 'ringing'
+                    ? 'animate-ping border-amber-400/40'
                     : 'animate-pulse border-white/20'
                 }`}
               />
@@ -202,16 +217,14 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
           </h1>
 
           <div className="mt-2 text-xs font-medium">
-            {status === 'idle' && <span className="text-neutral-300">Incoming Voice Call...</span>}
-            {status === 'connecting' && <span className="text-amber-400">Connecting HD Audio...</span>}
+            {status === 'idle' && <span className="text-neutral-300">Tap below to call MALLQUIK Desk</span>}
+            {status === 'ringing' && <span className="text-amber-400">Ringing MALLQUIK Desk...</span>}
             {status === 'connected' && (
               <div className="flex flex-col items-center gap-1">
                 <span className="font-mono-code text-base font-semibold text-emerald-400">
                   {formatCallTime(elapsedSec)}
                 </span>
-                <span className="text-[11px] text-neutral-400">
-                  {remoteUsers.length > 0 ? 'Connected • Speaking' : 'Waiting for desk to join...'}
-                </span>
+                <span className="text-[11px] text-neutral-400">Connected • HD Voice</span>
               </div>
             )}
             {status === 'ended' && (
@@ -228,23 +241,22 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
 
         {/* Bottom Phone-Style Controls */}
         <div className="pb-2">
-          {status !== 'connected' ? (
-            <div className="flex items-center justify-center gap-6">
+          {!isInCallFlow ? (
+            <div className="flex flex-col items-center gap-2">
               <button
-                onClick={joinVoiceCall}
-                disabled={status === 'connecting'}
-                className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/30 transition hover:scale-105 hover:bg-emerald-400 disabled:opacity-60"
-                title="Answer / Join Voice Call"
+                onClick={joinOrRingCall}
+                className="flex h-16 w-16 items-center justify-center rounded-full bg-emerald-500 text-white shadow-lg shadow-emerald-500/30 transition hover:scale-105 hover:bg-emerald-400"
+                title="Call MALLQUIK Desk"
               >
                 <Phone className="h-7 w-7" />
               </button>
+              <span className="text-[11px] text-neutral-400">
+                {status === 'ended' ? 'Call Again' : 'Call Now'}
+              </span>
             </div>
           ) : (
             <div className="flex items-center justify-around">
-              <button
-                onClick={toggleMute}
-                className="flex flex-col items-center gap-1.5"
-              >
+              <button onClick={toggleMute} className="flex flex-col items-center gap-1.5">
                 <span
                   className={`flex h-14 w-14 items-center justify-center rounded-full border transition ${
                     muted
@@ -258,7 +270,7 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
               </button>
 
               <button
-                onClick={() => cleanupCall(true, 'Call Ended')}
+                onClick={() => cleanupCall(true, 'Call Ended', true)}
                 className="flex flex-col items-center gap-1.5"
               >
                 <span className="flex h-16 w-16 items-center justify-center rounded-full bg-rose-600 text-white shadow-lg shadow-rose-600/35 transition hover:scale-105 hover:bg-rose-500">
@@ -267,10 +279,7 @@ export default function CustomerCallPage({ apiBase = '', room = 'mallquik-dubai-
                 <span className="text-[11px] text-rose-300">End</span>
               </button>
 
-              <button
-                onClick={toggleSpeaker}
-                className="flex flex-col items-center gap-1.5"
-              >
+              <button onClick={toggleSpeaker} className="flex flex-col items-center gap-1.5">
                 <span
                   className={`flex h-14 w-14 items-center justify-center rounded-full border transition ${
                     !speakerOn
