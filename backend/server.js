@@ -27,6 +27,21 @@ let inventoryState = null;
 let storesState = UAE_STORES;
 let customCategoriesState = [];
 let liveLogs = [];
+const mallStockCache = new Map(); // productId -> { byStore, fetchedAt }
+const MALL_CACHE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours cache to save Scrape.do credits
+
+async function getCachedOrFetchMallStock(productId, uaeBranchIds) {
+  const cached = mallStockCache.get(productId);
+  if (cached && Date.now() - cached.fetchedAt < MALL_CACHE_TTL_MS) {
+    addLog(`[Cache] Returning cached UAE mall stock for product ${productId} (0 Scrape.do credits used).`);
+    return { ok: true, byStore: cached.byStore, fromCache: true };
+  }
+  const result = await fetchStoreProductAvailability(productId, uaeBranchIds, addLog);
+  if (result.ok) {
+    mallStockCache.set(productId, { byStore: result.byStore, fetchedAt: Date.now() });
+  }
+  return result;
+}
 
 function addLog(message) {
   const entry = {
@@ -132,7 +147,7 @@ app.get('/api/sku-lookup', async (req, res) => {
     // If numeric productId was entered directly even if not in catalog cache, still check store availability
     if (/^\d{6,12}$/.test(q)) {
       const uaeBranchIds = ['13521', '3488', '13861', '9044', '12190', '13670', '13701'];
-      const branchRes = await fetchStoreProductAvailability(q, uaeBranchIds, addLog);
+      const branchRes = await getCachedOrFetchMallStock(q, uaeBranchIds);
       return res.json({
         foundInCatalog: false,
         product: { productId: q, reference: q, name: `Zara Product #${q}`, zaraUrl: `https://www.zara.com/ae/en/search?searchTerm=${q}` },
@@ -143,7 +158,7 @@ app.get('/api/sku-lookup', async (req, res) => {
   }
 
   const uaeBranchIds = ['13521', '3488', '13861', '9044', '12190', '13670', '13701'];
-  const branchRes = await fetchStoreProductAvailability(matched.productId, uaeBranchIds, addLog);
+  const branchRes = await getCachedOrFetchMallStock(matched.productId, uaeBranchIds);
 
   return res.json({
     foundInCatalog: true,
@@ -160,7 +175,7 @@ app.get('/api/product-store-stock', async (req, res) => {
 
   const uaeBranchIds = ['13521', '3488', '13861', '9044', '12190', '13670', '13701'];
   addLog(`[LiveCheck] Checking real UAE mall availability across ${uaeBranchIds.length} verified stores for product ${productId}...`);
-  const result = await fetchStoreProductAvailability(productId, uaeBranchIds, addLog);
+  const result = await getCachedOrFetchMallStock(productId, uaeBranchIds);
   if (!result.ok) {
     return res.status(502).json({
       error: `Could not fetch live mall stock (${result.error}).`,

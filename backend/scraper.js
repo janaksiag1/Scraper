@@ -470,9 +470,8 @@ export async function runFullSync({
 
   const productIds = deduplicatedProducts.map((p) => p.productId);
   const prevMap = new Map(previousProducts.map((p) => [`${p.productId}_${p.colorCode}`, p]));
-  const availability = process.env.ZARA_WEB_UNLOCKER_URL
-    ? await fetchPhysicalStoreAvailability(storeIds, productIds.slice(0, 5), log)
-    : {};
+  // Preserve any previously fetched per-mall stock without spending Scrape.do credits during bulk catalog sync
+  const availability = {};
 
   const primaryStoreId = storeIds[0] || '13521';
   let finalInStock = 0;
