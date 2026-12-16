@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { exportInventoryToCsv } from './utils/csvExport';
 import VoipWidget from './components/VoipWidget';
+import CustomerCallPage from './components/CustomerCallPage';
 
 const CATEGORY_TABS = [
   { id: 'All', label: 'All' },
@@ -87,6 +88,23 @@ function formatRelativeTime(iso) {
 }
 
 export default function App() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const isStandaloneCallRoute =
+    window.location.pathname.startsWith('/call') || urlParams.get('call') === '1';
+
+  if (isStandaloneCallRoute) {
+    return (
+      <CustomerCallPage
+        apiBase={API_BASE}
+        room={urlParams.get('room') || 'mallquik-dubai-desk'}
+      />
+    );
+  }
+
+  return <DashboardApp />;
+}
+
+function DashboardApp() {
   const [stores, setStores] = useState([]);
   const [selectedStoreId, setSelectedStoreId] = useState('13521'); // Default: The Dubai Mall
   const [products, setProducts] = useState([]);

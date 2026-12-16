@@ -66,7 +66,7 @@ export default function VoipWidget({ apiBase = '' }) {
   }
 
   function getInviteUrl() {
-    const url = new URL(window.location.origin + window.location.pathname);
+    const url = new URL(window.location.origin + '/call');
     url.searchParams.set('room', channel.trim() || 'mallquik-dubai-desk');
     return url.toString();
   }
