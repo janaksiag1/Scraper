@@ -67,6 +67,13 @@ function getProxiedImageUrl(url) {
   return url;
 }
 
+function formatCountdown(totalSeconds) {
+  const sec = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
 function formatRelativeTime(iso) {
   if (!iso) return 'Just now';
   const diffSec = Math.max(0, Math.floor((Date.now() - new Date(iso).getTime()) / 1000));
@@ -201,6 +208,18 @@ export default function App() {
   useEffect(() => {
     loadInitialData('13521');
   }, []);
+
+  // Live 1-second ticking ETA countdown while sync is running
+  useEffect(() => {
+    if (syncProgress.status !== 'running') return;
+    const timer = setInterval(() => {
+      setSyncProgress((prev) => ({
+        ...prev,
+        etaSeconds: prev.etaSeconds > 1 ? prev.etaSeconds - 1 : prev.etaSeconds,
+      }));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [syncProgress.status]);
 
   // Subscribe to SSE live sync stream
   useEffect(() => {
@@ -561,7 +580,7 @@ export default function App() {
                   <span>In Stock: <strong className="text-emerald-400">{syncProgress.inStockCount}</strong></span>
                   <span>Few Left: <strong className="text-amber-400">{syncProgress.lowStockCount}</strong></span>
                   <span>Out: <strong className="text-rose-400">{syncProgress.outOfStockCount}</strong></span>
-                  <span>ETA: {syncProgress.etaSeconds}s</span>
+                  <span>ETA: <strong className="text-white">{formatCountdown(syncProgress.etaSeconds)}</strong></span>
                   <span className="font-bold text-white">{syncProgress.percent}%</span>
                 </div>
               </div>

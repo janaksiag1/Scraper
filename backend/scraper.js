@@ -371,7 +371,7 @@ export async function runFullSync({
     inStockCount: 0,
     lowStockCount: 0,
     outOfStockCount: 0,
-    etaSeconds: 15,
+    etaSeconds: 900,
   });
 
   const { categories } = await fetchCategoryTree(autoDiscover, customCategories);
@@ -430,6 +430,10 @@ export async function runFullSync({
     if (completedCats % 15 === 0 || completedCats === targetCats.length) {
       log(`[Crawl] ${msg}`);
     }
+    const elapsedSoFar = Date.now() - startedAt;
+    const avgMsPerCat = completedCats > 0 ? elapsedSoFar / completedCats : 1050;
+    const dynamicEtaSec = Math.max(5, Math.round(((targetCats.length - completedCats) * avgMsPerCat) / 1000));
+
     emit({
       status: 'running',
       phase: 'crawling',
@@ -440,7 +444,7 @@ export async function runFullSync({
       inStockCount: inStockLive,
       lowStockCount: lowStockLive,
       outOfStockCount: outOfStockLive,
-      etaSeconds: Math.max(2, Math.round(((targetCats.length - completedCats) / CONCURRENCY) * 0.7)),
+      etaSeconds: dynamicEtaSec,
     });
 
     await randomDelay(350, 650);

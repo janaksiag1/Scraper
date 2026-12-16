@@ -61,31 +61,30 @@ export async function saveInventorySnapshot(snapshot) {
   const { db: firestore, mode } = initFirebase();
   if (firestore && mode !== 'local-json') {
     try {
-      const metaRef = firestore.collection('zara_uae_inventory').doc('latest_meta');
-      await metaRef.set({
+      // Chunk products (~150 per doc) so a 36,000-item sync uses ~240 Firestore writes (well within Spark's 20k/day free quota)
+      const chunkSize = 150;
+      const chunkCount = Math.ceil(snapshot.products.length / chunkSize);
+
+      await firestore.collection('zara_uae_inventory').doc('latest_meta').set({
         lastSyncedAt: snapshot.lastSyncedAt,
         syncType: snapshot.syncType || 'Manual Sync',
         syncSource: snapshot.syncSource || 'LIVE_ZARA_AE',
         totalProducts: snapshot.products.length,
+        chunkCount,
         projectId: FIREBASE_PROJECT_ID,
         updatedAt: new Date().toISOString(),
       });
 
-      // Batch write products in chunks of 400 (Firestore batch limit is 500)
-      const chunkSize = 400;
-      for (let i = 0; i < snapshot.products.length; i += chunkSize) {
-        const batch = firestore.batch();
-        const chunk = snapshot.products.slice(i, i + chunkSize);
-        for (const item of chunk) {
-          const docId = `${item.productId}_${item.colorCode || '000'}`;
-          const docRef = firestore.collection('zara_uae_inventory').doc(docId);
-          batch.set(docRef, item, { merge: true });
-        }
-        await batch.commit();
+      for (let i = 0; i < chunkCount; i++) {
+        const items = snapshot.products.slice(i * chunkSize, (i + 1) * chunkSize);
+        await firestore.collection('zara_uae_inventory').doc(`chunk_${i}`).set({
+          chunkIndex: i,
+          items,
+          updatedAt: new Date().toISOString(),
+        });
       }
-      return { savedTo: 'firestore+local', projectId: FIREBASE_PROJECT_ID };
+      return { savedTo: 'firestore+local', projectId: FIREBASE_PROJECT_ID, chunks: chunkCount };
     } catch (err) {
-      // Graceful fallback when running without GCP credentials locally
       return { savedTo: 'local-json', projectId: FIREBASE_PROJECT_ID, warning: err.message };
     }
   }
@@ -103,7 +102,14 @@ export async function loadInventorySnapshot() {
         const snap = await firestore.collection('zara_uae_inventory').get();
         const products = [];
         snap.forEach((doc) => {
-          if (doc.id !== 'latest_meta') products.push(doc.data());
+          if (doc.id !== 'latest_meta') {
+            const d = doc.data();
+            if (Array.isArray(d.items)) {
+              products.push(...d.items);
+            } else if (d.productId) {
+              products.push(d);
+            }
+          }
         });
         if (products.length > 0) {
           return {
