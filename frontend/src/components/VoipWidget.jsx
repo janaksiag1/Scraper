@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AgoraRTC from 'agora-rtc-sdk-ng';
+import { Device } from '@twilio/voice-sdk';
 import { Phone, PhoneOff, Mic, MicOff, Users, Copy, Check, X, MessageCircle } from 'lucide-react';
 
 AgoraRTC.setLogLevel(3);
@@ -15,7 +16,8 @@ export default function VoipWidget({ apiBase = '' }) {
     const params = new URLSearchParams(window.location.search);
     return Boolean(params.get('room'));
   });
-  const [calleePhone, setCalleePhone] = useState('');
+  const [mode, setMode] = useState('phone'); // phone (Twilio PSTN) | web (Agora Web VoIP)
+  const [calleePhone, setCalleePhone] = useState('+91 ');
   const [channel, setChannel] = useState(() => {
     const params = new URLSearchParams(window.location.search);
     return params.get('room') || 'mallquik-dubai-desk';
@@ -29,6 +31,8 @@ export default function VoipWidget({ apiBase = '' }) {
 
   const clientRef = useRef(null);
   const localTrackRef = useRef(null);
+  const twilioDeviceRef = useRef(null);
+  const twilioCallRef = useRef(null);
 
   useEffect(() => {
     if (status !== 'connected') {
@@ -47,6 +51,14 @@ export default function VoipWidget({ apiBase = '' }) {
 
   async function cleanupCall() {
     try {
+      if (twilioCallRef.current) {
+        twilioCallRef.current.disconnect();
+        twilioCallRef.current = null;
+      }
+      if (twilioDeviceRef.current) {
+        twilioDeviceRef.current.destroy();
+        twilioDeviceRef.current = null;
+      }
       if (localTrackRef.current) {
         localTrackRef.current.stop();
         localTrackRef.current.close();
@@ -71,7 +83,53 @@ export default function VoipWidget({ apiBase = '' }) {
     return url.toString();
   }
 
-  async function startCall(e) {
+  async function startTwilioPhoneCall(e) {
+    if (e) e.preventDefault();
+    const toNumber = calleePhone.replace(/\s+/g, '');
+    if (!/^\+\d{7,15}$/.test(toNumber)) {
+      setStatus('error');
+      setErrorMsg('Enter a valid phone number with country code (e.g. +917080163263).');
+      return;
+    }
+
+    setStatus('connecting');
+    setErrorMsg('');
+
+    try {
+      const res = await fetch(`${apiBase}/api/twilio/token`);
+      const data = await res.json();
+      if (!res.ok || !data.token) {
+        throw new Error(data.error || 'Twilio PSTN calling is not configured yet.');
+      }
+
+      const device = new Device(data.token, { logLevel: 1 });
+      twilioDeviceRef.current = device;
+
+      const call = await device.connect({ params: { To: toNumber } });
+      twilioCallRef.current = call;
+
+      call.on('accept', () => {
+        setStatus('connected');
+      });
+      call.on('disconnect', () => {
+        cleanupCall();
+      });
+      call.on('cancel', () => {
+        cleanupCall();
+      });
+      call.on('error', (err) => {
+        setStatus('error');
+        setErrorMsg(err?.message || 'Phone call failed');
+        cleanupCall();
+      });
+    } catch (err) {
+      await cleanupCall();
+      setStatus('error');
+      setErrorMsg(err?.message || 'Phone call failed');
+    }
+  }
+
+  async function startAgoraCall(e) {
     if (e) e.preventDefault();
     const room = channel.trim() || 'mallquik-dubai-desk';
     setStatus('connecting');
@@ -117,10 +175,16 @@ export default function VoipWidget({ apiBase = '' }) {
   }
 
   async function toggleMute() {
-    if (!localTrackRef.current) return;
     const next = !muted;
-    await localTrackRef.current.setEnabled(!next);
-    setMuted(next);
+    if (twilioCallRef.current) {
+      twilioCallRef.current.mute(next);
+      setMuted(next);
+      return;
+    }
+    if (localTrackRef.current) {
+      await localTrackRef.current.setEnabled(!next);
+      setMuted(next);
+    }
   }
 
   function copyRoomLink() {
@@ -168,82 +232,133 @@ export default function VoipWidget({ apiBase = '' }) {
             </button>
           </div>
 
+          {status !== 'connected' && (
+            <div className="grid grid-cols-2 border-b border-[#E5E5E5] text-[11px] font-semibold">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('phone');
+                  setErrorMsg('');
+                }}
+                className={`py-2 ${mode === 'phone' ? 'bg-[#FAFAFA] text-[#111111] border-b-2 border-[#111111]' : 'text-[#737373]'}`}
+              >
+                Call Mobile (SIM)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('web');
+                  setErrorMsg('');
+                }}
+                className={`py-2 ${mode === 'web' ? 'bg-[#FAFAFA] text-[#111111] border-b-2 border-[#111111]' : 'text-[#737373]'}`}
+              >
+                Web VoIP (Agora)
+              </button>
+            </div>
+          )}
+
           <div className="p-4 text-xs">
             {status !== 'connected' ? (
-              <form onSubmit={startCall} className="space-y-3">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#525252] uppercase">
-                    Person&apos;s Phone / WhatsApp (Optional)
-                  </label>
-                  <input
-                    type="tel"
-                    value={calleePhone}
-                    onChange={(e) => setCalleePhone(e.target.value)}
-                    placeholder="+971 50 123 4567"
-                    className="w-full border border-[#D4D4D4] bg-[#FAFAFA] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-[#525252] uppercase">
-                    Call Room ID
-                  </label>
-                  <input
-                    type="text"
-                    value={channel}
-                    onChange={(e) => setChannel(e.target.value)}
-                    placeholder="mallquik-dubai-desk"
-                    className="w-full border border-[#D4D4D4] bg-[#FAFAFA] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
-                  />
-                </div>
-
-                {errorMsg && (
-                  <div className="border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-800">
-                    {errorMsg}
+              mode === 'phone' ? (
+                <form onSubmit={startTwilioPhoneCall} className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#525252] uppercase">
+                      Customer Mobile Number
+                    </label>
+                    <input
+                      type="tel"
+                      required
+                      value={calleePhone}
+                      onChange={(e) => setCalleePhone(e.target.value)}
+                      placeholder="+917080163263"
+                      className="w-full border border-[#D4D4D4] bg-[#FAFAFA] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
+                    />
                   </div>
-                )}
 
-                <div className="flex gap-2">
-                  <button
-                    type="submit"
-                    disabled={status === 'connecting'}
-                    className="inline-flex flex-1 items-center justify-center gap-2 bg-[#111111] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#2A2A2A] disabled:opacity-60"
-                  >
-                    <Phone className="h-3.5 w-3.5" />
-                    <span>{status === 'connecting' ? 'Connecting...' : 'Join / Start Call'}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={sendWhatsAppInvite}
-                    title="Send instant call link on WhatsApp"
-                    className="inline-flex items-center gap-1 border border-emerald-600 bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>Ring</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={copyRoomLink}
-                    title="Copy call room link"
-                    className="border border-[#D4D4D4] px-2.5 py-2 text-[#111111] hover:border-[#111111]"
-                  >
-                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
-                  </button>
-                </div>
-              </form>
+                  {errorMsg && (
+                    <div className="border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-800">
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={status === 'connecting'}
+                      className="inline-flex flex-1 items-center justify-center gap-2 bg-[#111111] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#2A2A2A] disabled:opacity-60"
+                    >
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>{status === 'connecting' ? 'Dialing...' : 'Call Number'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={sendWhatsAppInvite}
+                      title="Send instant Agora VoIP ring on WhatsApp"
+                      className="inline-flex items-center gap-1 border border-emerald-600 bg-emerald-50 px-2.5 py-2 text-[11px] font-semibold text-emerald-800 hover:bg-emerald-100"
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>WA Ring</span>
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={startAgoraCall} className="space-y-3">
+                  <div>
+                    <label className="mb-1 block text-[11px] font-semibold text-[#525252] uppercase">
+                      Call Room ID
+                    </label>
+                    <input
+                      type="text"
+                      value={channel}
+                      onChange={(e) => setChannel(e.target.value)}
+                      placeholder="mallquik-dubai-desk"
+                      className="w-full border border-[#D4D4D4] bg-[#FAFAFA] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
+                    />
+                  </div>
+
+                  {errorMsg && (
+                    <div className="border border-rose-200 bg-rose-50 p-2 text-[11px] text-rose-800">
+                      {errorMsg}
+                    </div>
+                  )}
+
+                  <div className="flex gap-2">
+                    <button
+                      type="submit"
+                      disabled={status === 'connecting'}
+                      className="inline-flex flex-1 items-center justify-center gap-2 bg-[#111111] px-3 py-2.5 text-xs font-semibold text-white hover:bg-[#2A2A2A] disabled:opacity-60"
+                    >
+                      <Phone className="h-3.5 w-3.5" />
+                      <span>{status === 'connecting' ? 'Connecting...' : 'Join / Start Call'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={copyRoomLink}
+                      title="Copy call room link"
+                      className="border border-[#D4D4D4] px-2.5 py-2 text-[#111111] hover:border-[#111111]"
+                    >
+                      {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    </button>
+                  </div>
+                </form>
+              )
             ) : (
               <div className="space-y-3">
                 <div className="flex items-center justify-between border border-emerald-200 bg-emerald-50 px-3 py-2">
                   <div>
-                    <div className="font-semibold text-emerald-900">Connected • {channel}</div>
+                    <div className="font-semibold text-emerald-900">
+                      Connected • {mode === 'phone' ? calleePhone : channel}
+                    </div>
                     <div className="font-mono-code text-[11px] text-emerald-700">
                       {formatCallTime(elapsedSec)}
                     </div>
                   </div>
-                  <div className="inline-flex items-center gap-1 font-mono-code text-[11px] font-semibold text-emerald-900">
-                    <Users className="h-3.5 w-3.5" />
-                    <span>{remoteUsers.length + 1}</span>
-                  </div>
+                  {mode === 'web' && (
+                    <div className="inline-flex items-center gap-1 font-mono-code text-[11px] font-semibold text-emerald-900">
+                      <Users className="h-3.5 w-3.5" />
+                      <span>{remoteUsers.length + 1}</span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex gap-2">
@@ -257,20 +372,6 @@ export default function VoipWidget({ apiBase = '' }) {
                   >
                     {muted ? <MicOff className="h-3.5 w-3.5" /> : <Mic className="h-3.5 w-3.5" />}
                     <span>{muted ? 'Unmute' : 'Mute'}</span>
-                  </button>
-                  <button
-                    onClick={sendWhatsAppInvite}
-                    title="Invite someone on WhatsApp"
-                    className="border border-emerald-600 bg-emerald-50 px-3 py-2 text-emerald-800 hover:bg-emerald-100"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    onClick={copyRoomLink}
-                    title="Copy invite link"
-                    className="border border-[#D4D4D4] px-3 py-2 text-[#111111] hover:border-[#111111]"
-                  >
-                    {copied ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
                   </button>
                   <button
                     onClick={cleanupCall}
