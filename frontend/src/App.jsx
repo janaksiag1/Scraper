@@ -296,7 +296,7 @@ export default function App() {
 
     for (const p of products) {
       const st = p.storeStock?.[selectedStore.storeId];
-      const overall = st?.overallStatus || 'OUT_OF_STOCK';
+      const overall = st?.overallStatus || p.liveCatalogStatus || 'OUT_OF_STOCK';
       if (overall === 'IN_STOCK') inStock++;
       else if (overall === 'LOW_STOCK') lowStock++;
       else outOfStock++;
@@ -329,7 +329,7 @@ export default function App() {
     const q = searchQuery.trim().toLowerCase();
     const list = products.filter((item) => {
       const st = item.storeStock?.[selectedStore.storeId] || {
-        overallStatus: 'OUT_OF_STOCK',
+        overallStatus: item.liveCatalogStatus || 'OUT_OF_STOCK',
         sizes: {},
         restockedToday: false,
       };
@@ -851,7 +851,7 @@ export default function App() {
           <section className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {paginatedProducts.map((item) => {
               const storeStock = item.storeStock?.[selectedStore.storeId] || {
-                overallStatus: 'OUT_OF_STOCK',
+                overallStatus: item.liveCatalogStatus || 'OUT_OF_STOCK',
                 sizes: {},
                 restockedToday: false,
               };
@@ -1036,7 +1036,7 @@ export default function App() {
               <tbody className="divide-y divide-[#E5E5E5]">
                 {paginatedProducts.map((item) => {
                   const storeStock = item.storeStock?.[selectedStore.storeId] || {
-                    overallStatus: 'OUT_OF_STOCK',
+                    overallStatus: item.liveCatalogStatus || 'OUT_OF_STOCK',
                     sizes: {},
                     restockedToday: false,
                   };
@@ -1310,12 +1310,16 @@ export default function App() {
                     <span
                       className={`inline-flex items-center gap-1.5 border px-2 py-0.5 text-[10px] font-bold uppercase ${
                         STATUS_BADGE_MAP[
-                          activeProduct.storeStock?.[selectedStore.storeId]?.overallStatus || 'OUT_OF_STOCK'
+                          activeProduct.storeStock?.[selectedStore.storeId]?.overallStatus ||
+                      activeProduct.liveCatalogStatus ||
+                      'OUT_OF_STOCK'
                         ]?.pillClass
                       }`}
                     >
                       {STATUS_BADGE_MAP[
-                        activeProduct.storeStock?.[selectedStore.storeId]?.overallStatus || 'OUT_OF_STOCK'
+                        activeProduct.storeStock?.[selectedStore.storeId]?.overallStatus ||
+                      activeProduct.liveCatalogStatus ||
+                      'OUT_OF_STOCK'
                       ]?.label}
                     </span>
                   </div>
@@ -1415,7 +1419,8 @@ export default function App() {
                     const realSizes = branchInfo?.sizes || {};
                     const qtyMap = branchInfo?.sizeQuantities || {};
                     const entries = Object.entries(realSizes);
-                    const overall = branchInfo?.overallStatus || 'OUT_OF_STOCK';
+                    const overall =
+                      branchInfo?.overallStatus || activeProduct.liveCatalogStatus || 'OUT_OF_STOCK';
                     const fallbackSizes =
                       activeProduct.category === 'Makeup & Beauty' ||
                       activeProduct.category === 'Perfumes & Fragrances' ||

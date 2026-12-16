@@ -35,9 +35,10 @@ export function initFirebase() {
         });
         firebaseMode = 'firestore-adc';
       } else {
-        // Initialize app with projectId; if no ADC exists, writes will catch and fall back to local JSON
-        admin.initializeApp({ projectId: FIREBASE_PROJECT_ID });
-        firebaseMode = 'firestore-unauthenticated-fallback';
+        // Without explicit credentials, skip Firestore gRPC calls so saves never hang waiting on metadata
+        firebaseMode = 'local-json';
+        db = null;
+        return { db: null, mode: firebaseMode, projectId: FIREBASE_PROJECT_ID };
       }
     }
     db = admin.firestore();
@@ -56,7 +57,7 @@ async function ensureDataDir() {
 
 export async function saveInventorySnapshot(snapshot) {
   await ensureDataDir();
-  await fs.writeFile(LOCAL_INVENTORY_FILE, JSON.stringify(snapshot, null, 2), 'utf8');
+  await fs.writeFile(LOCAL_INVENTORY_FILE, JSON.stringify(snapshot), 'utf8');
 
   const { db: firestore, mode } = initFirebase();
   if (firestore && mode !== 'local-json') {

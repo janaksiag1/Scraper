@@ -307,7 +307,7 @@ app.get('/api/inventory', (req, res) => {
   let restockedToday = 0;
 
   for (const p of products) {
-    const st = p.storeStock?.[storeId]?.overallStatus || 'OUT_OF_STOCK';
+    const st = p.storeStock?.[storeId]?.overallStatus || p.liveCatalogStatus || 'OUT_OF_STOCK';
     if (st === 'IN_STOCK') inStock++;
     else if (st === 'LOW_STOCK') lowStock++;
     else outOfStock++;

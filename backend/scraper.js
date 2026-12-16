@@ -470,12 +470,9 @@ export async function runFullSync({
 
   const productIds = deduplicatedProducts.map((p) => p.productId);
   const prevMap = new Map(previousProducts.map((p) => [`${p.productId}_${p.colorCode}`, p]));
-  log(`[StoreCheck] Checking automatic mall-by-mall availability for top 25 items (polite 1.2s–2s delay)...`);
-  const availability = await fetchPhysicalStoreAvailability(
-    storeIds,
-    productIds.slice(0, 25),
-    log
-  );
+  const availability = process.env.ZARA_WEB_UNLOCKER_URL
+    ? await fetchPhysicalStoreAvailability(storeIds, productIds.slice(0, 5), log)
+    : {};
 
   const primaryStoreId = storeIds[0] || '13521';
   let finalInStock = 0;
@@ -487,9 +484,9 @@ export async function runFullSync({
     const prev = prevMap.get(key);
     const storeStock = { ...(prev?.storeStock || {}) };
 
-    for (const sId of UAE_STORES.map((s) => s.storeId)) {
-      const fresh = availability[item.productId]?.[sId];
-      if (fresh) {
+    // Only store per-store overrides when real physical store data was fetched (keeps memory/JSON ~14x smaller)
+    if (availability[item.productId]) {
+      for (const [sId, fresh] of Object.entries(availability[item.productId])) {
         const wasOut = prev?.storeStock?.[sId]?.overallStatus === 'OUT_OF_STOCK';
         const isNowAvail = fresh.overallStatus === 'IN_STOCK' || fresh.overallStatus === 'LOW_STOCK';
         storeStock[sId] = {
@@ -497,27 +494,17 @@ export async function runFullSync({
           stockScope: 'PHYSICAL_STORE_LIVE',
           restockedToday: Boolean(wasOut && isNowAvail),
         };
-      } else {
-        const overall = item.liveCatalogStatus || 'OUT_OF_STOCK';
-        const wasOut = prev?.storeStock?.[sId]?.overallStatus === 'OUT_OF_STOCK';
-        const isNowAvail = overall === 'IN_STOCK' || overall === 'LOW_STOCK';
-        storeStock[sId] = {
-          overallStatus: overall,
-          sizes: {},
-          stockScope: 'UAE_CATALOG_LIVE',
-          restockedToday: Boolean(wasOut && isNowAvail),
-        };
       }
     }
 
-    const st = storeStock[primaryStoreId]?.overallStatus || 'OUT_OF_STOCK';
+    const st = storeStock[primaryStoreId]?.overallStatus || item.liveCatalogStatus || 'OUT_OF_STOCK';
     if (st === 'IN_STOCK') finalInStock++;
     else if (st === 'LOW_STOCK') finalLowStock++;
     else finalOutOfStock++;
 
     return {
       ...item,
-      storeStock,
+      ...(Object.keys(storeStock).length > 0 ? { storeStock } : {}),
     };
   });
 
