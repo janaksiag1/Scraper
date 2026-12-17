@@ -25,7 +25,6 @@ import {
 } from 'lucide-react';
 import { exportInventoryToCsv } from './utils/csvExport';
 import VoipWidget from './components/VoipWidget';
-import CustomerCallPage from './components/CustomerCallPage';
 
 const CATEGORY_TABS = [
   { id: 'All', label: 'All' },
@@ -88,23 +87,6 @@ function formatRelativeTime(iso) {
 }
 
 export default function App() {
-  const urlParams = new URLSearchParams(window.location.search);
-  const isStandaloneCallRoute =
-    window.location.pathname.startsWith('/call') || urlParams.get('call') === '1';
-
-  if (isStandaloneCallRoute) {
-    return (
-      <CustomerCallPage
-        apiBase={API_BASE}
-        room={urlParams.get('room') || 'mallquik-dubai-desk'}
-      />
-    );
-  }
-
-  return <DashboardApp />;
-}
-
-function DashboardApp() {
   const [stores, setStores] = useState([]);
   const [selectedStoreId, setSelectedStoreId] = useState('13521'); // Default: The Dubai Mall
   const [products, setProducts] = useState([]);
@@ -1687,12 +1669,12 @@ function DashboardApp() {
         </div>
       )}
 
-      {/* FLOATING VOIP STORE CALLING WIDGET */}
+      {/* PLIVO BROWSER VOIP DIALER */}
       <VoipWidget apiBase={API_BASE} />
 
       {/* TOAST NOTIFICATION */}
       {toast && (
-        <div className="fixed bottom-20 right-5 z-50 border border-[#111111] bg-[#111111] px-4 py-2.5 text-xs font-medium text-white shadow-xl">
+        <div className="fixed bottom-5 right-5 z-50 border border-[#111111] bg-[#111111] px-4 py-2.5 text-xs font-medium text-white shadow-xl">
           {toast}
         </div>
       )}

@@ -1,14 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
-import { createRequire } from 'module';
 import { UAE_STORES, TOP_LEVEL_CATEGORIES } from './stores.js';
-
-const require = createRequire(import.meta.url);
-const { RtcTokenBuilder, RtcRole } = require('agora-token');
-
-const AGORA_APP_ID = process.env.AGORA_APP_ID || 'd8290b33fc7a491f9b67cad646e538a2';
-const AGORA_APP_CERTIFICATE = process.env.AGORA_APP_CERTIFICATE || 'e385a96968ed4c1c8f0a18659a523d23';
 import {
   FIREBASE_PROJECT_ID,
   initFirebase,
@@ -27,6 +20,7 @@ const app = express();
 const PORT = process.env.PORT || 4000;
 
 app.use(cors());
+app.use(express.urlencoded({ extended: true }));
 app.use(express.json());
 
 // In-memory state synced with Firestore / local JSON
@@ -218,123 +212,70 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-app.get('/api/agora/token', (req, res) => {
-  const channel = String(req.query.channel || 'mallquik-dubai-desk').trim();
-  const uid = Number(req.query.uid) || Math.floor(Math.random() * 900000) + 100000;
-  const expirationTimeInSeconds = 3600;
-  const currentTimestamp = Math.floor(Date.now() / 1000);
-  const privilegeExpiredTs = currentTimestamp + expirationTimeInSeconds;
-
-  try {
-    const token = RtcTokenBuilder.buildTokenWithUid(
-      AGORA_APP_ID,
-      AGORA_APP_CERTIFICATE,
-      channel,
-      uid,
-      RtcRole.PUBLISHER,
-      privilegeExpiredTs,
-      privilegeExpiredTs
-    );
-    res.json({
-      appId: AGORA_APP_ID,
-      token,
-      channel,
-      uid,
-      expiresAt: privilegeExpiredTs,
-    });
-  } catch (err) {
-    res.status(500).json({ error: `Agora token generation failed: ${err.message}` });
-  }
-});
-
-// Call room lifecycle + real-time incoming callback ringing
-const callRooms = new Map(); // room -> { state: 'idle'|'ringing'|'active'|'ended', callerLabel, reason, updatedAt }
-const callSseClients = new Set();
-
-function broadcastCallUpdate() {
-  const ringing = [];
-  const now = Date.now();
-  for (const [room, info] of callRooms.entries()) {
-    if (info.state === 'ringing' && now - info.updatedAt < 120000) {
-      ringing.push({ room, ...info });
-    }
-  }
-  const payload = `data: ${JSON.stringify({ ringing })}\n\n`;
-  for (const res of callSseClients) {
-    res.write(payload);
-  }
+// ================= PLIVO BROWSER VOIP WEBHOOKS =================
+function escapeXml(str = '') {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
 }
 
-app.get('/api/call/stream', (req, res) => {
-  res.setHeader('Content-Type', 'text/event-stream');
-  res.setHeader('Cache-Control', 'no-cache');
-  res.setHeader('Connection', 'keep-alive');
-  res.flushHeaders();
-  callSseClients.add(res);
-  broadcastCallUpdate();
-  req.on('close', () => callSseClients.delete(res));
-});
-
-app.get('/api/call/incoming', (req, res) => {
-  const ringing = [];
-  const now = Date.now();
-  for (const [room, info] of callRooms.entries()) {
-    if (info.state === 'ringing' && now - info.updatedAt < 120000) {
-      ringing.push({ room, ...info });
-    }
-  }
-  res.json({ ringing });
-});
-
-app.post('/api/call/start', (req, res) => {
-  const room = String(req.body?.room || '').trim();
-  if (room) {
-    callRooms.set(room, { state: 'active', callerLabel: 'Host', updatedAt: Date.now() });
-    broadcastCallUpdate();
-  }
-  res.json({ ok: true, room });
-});
-
-app.post('/api/call/ring', (req, res) => {
-  const room = String(req.body?.room || '').trim();
-  const callerLabel = String(req.body?.callerLabel || 'Customer').trim();
-  if (room) {
-    callRooms.set(room, { state: 'ringing', callerLabel, updatedAt: Date.now() });
-    broadcastCallUpdate();
-  }
-  res.json({ ok: true, room, state: 'ringing' });
-});
-
-app.post('/api/call/accept', (req, res) => {
-  const room = String(req.body?.room || '').trim();
-  if (room) {
-    callRooms.set(room, { state: 'active', callerLabel: 'Connected', updatedAt: Date.now() });
-    broadcastCallUpdate();
-  }
-  res.json({ ok: true, room, state: 'active' });
-});
-
-app.post('/api/call/end', (req, res) => {
-  const room = String(req.body?.room || '').trim();
-  const reason = String(req.body?.reason || 'Call Ended').trim();
-  if (room) {
-    callRooms.set(room, { state: 'ended', reason, updatedAt: Date.now() });
-    broadcastCallUpdate();
-  }
-  res.json({ ok: true, room, ended: true });
-});
-
-app.get('/api/call/status', (req, res) => {
-  const room = String(req.query.room || '').trim();
-  const info = callRooms.get(room);
-  const isFresh = info && Date.now() - info.updatedAt < 10 * 60 * 1000;
-  const state = isFresh ? info.state : 'idle';
+app.get('/api/plivo/config', (req, res) => {
+  const username = process.env.PLIVO_ENDPOINT_USERNAME || '';
+  const password = process.env.PLIVO_ENDPOINT_PASSWORD || '';
+  const callerId = process.env.PLIVO_NUMBER || '+918065581695';
   res.json({
-    room,
-    state,
-    ended: state === 'ended',
-    reason: info?.reason || 'Call Ended',
+    configured: Boolean(username && password),
+    username,
+    password,
+    callerId,
   });
+});
+
+// 1. Outbound Call: Admin Panel (Browser) -> External Number
+app.post('/api/plivo/outbound-answer', (req, res) => {
+  const rawTo = req.body?.To || req.query?.To || '';
+  const cleanTo = String(rawTo).trim();
+  const plivoNumber = process.env.PLIVO_NUMBER || '+918065581695';
+
+  addLog(`[Plivo] Outbound call dial requested to ${cleanTo}`);
+  if (!cleanTo) {
+    return res.type('text/xml').send('<Response><Hangup reason="rejected"/></Response>');
+  }
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial callerId="${escapeXml(plivoNumber)}">
+    <Number>${escapeXml(cleanTo)}</Number>
+  </Dial>
+</Response>`;
+  return res.type('text/xml').send(xml);
+});
+
+// 2. Incoming Call (Callback): External Caller -> +918065581695 -> Browser SIP Endpoint
+app.post('/api/plivo/incoming-answer', (req, res) => {
+  const endpointUser = process.env.PLIVO_ENDPOINT_USERNAME || '';
+  const adminEndpointUri = `sip:${endpointUser}@phone.plivo.com`;
+  addLog(`[Plivo] Incoming call from ${req.body?.From || 'Unknown'} -> ${adminEndpointUri}`);
+
+  if (!endpointUser) {
+    return res.type('text/xml').send('<Response><Speak>Admin dialer is offline.</Speak><Hangup/></Response>');
+  }
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial>
+    <User>${escapeXml(adminEndpointUri)}</User>
+  </Dial>
+</Response>`;
+  return res.type('text/xml').send(xml);
+});
+
+app.post('/api/plivo/hangup', (req, res) => {
+  addLog(`[Plivo] Call ended (${req.body?.HangupCause || 'completed'}, duration: ${req.body?.Duration || 0}s)`);
+  res.status(200).send('OK');
 });
 
 app.get('/api/image-proxy', async (req, res) => {
