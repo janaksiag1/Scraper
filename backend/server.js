@@ -222,16 +222,43 @@ function escapeXml(str = '') {
     .replace(/'/g, '&apos;');
 }
 
+let failoverConfig = {
+  timeoutSec: 15,
+  admin2Phone: process.env.PLIVO_ADMIN2_PHONE || '',
+};
+
 app.get('/api/plivo/config', (req, res) => {
-  const username = process.env.PLIVO_ENDPOINT_USERNAME || '';
-  const password = process.env.PLIVO_ENDPOINT_PASSWORD || '';
+  const role = String(req.query.role || 'admin1').toLowerCase();
+  const isAdmin2 = role === 'admin2';
+  const username = isAdmin2
+    ? process.env.PLIVO_ADMIN2_USERNAME || 'mallquikadmin544482528383714'
+    : process.env.PLIVO_ENDPOINT_USERNAME || '';
+  const password = isAdmin2
+    ? process.env.PLIVO_ADMIN2_PASSWORD || 'Mq!91806558#Admin2'
+    : process.env.PLIVO_ENDPOINT_PASSWORD || '';
   const callerId = process.env.PLIVO_NUMBER || '+918065581695';
   res.json({
     configured: Boolean(username && password),
+    role: isAdmin2 ? 'admin2' : 'admin1',
     username,
     password,
     callerId,
+    failoverConfig,
   });
+});
+
+app.post('/api/plivo/failover-config', (req, res) => {
+  const { timeoutSec, admin2Phone } = req.body || {};
+  if (typeof timeoutSec === 'number' && timeoutSec >= 5 && timeoutSec <= 45) {
+    failoverConfig.timeoutSec = Math.round(timeoutSec);
+  }
+  if (typeof admin2Phone === 'string') {
+    failoverConfig.admin2Phone = admin2Phone.trim();
+  }
+  addLog(
+    `[Plivo] Failover updated: timeout=${failoverConfig.timeoutSec}s, admin2Phone=${failoverConfig.admin2Phone || 'Admin 2 Browser'}`
+  );
+  res.json({ ok: true, failoverConfig });
 });
 
 // 1. Outbound Call: Admin Panel (Browser) -> External Number
@@ -255,20 +282,60 @@ app.post('/api/plivo/outbound-answer', (req, res) => {
   return res.type('text/xml').send(xml);
 });
 
-// 2. Incoming Call (Callback): External Caller -> +918065581695 -> Browser SIP Endpoint
+// 2. Incoming Call (Step 1): Ring Admin 1 first; if not picked up in timeoutSec, failover to Admin 2
 app.post('/api/plivo/incoming-answer', (req, res) => {
-  const endpointUser = process.env.PLIVO_ENDPOINT_USERNAME || '';
+  const endpointUser = process.env.PLIVO_ENDPOINT_USERNAME || 'mallquikadmin206583586915711316459';
   const adminEndpointUri = `sip:${endpointUser}@phone.plivo.com`;
-  addLog(`[Plivo] Incoming call from ${req.body?.From || 'Unknown'} -> ${adminEndpointUri}`);
+  const publicBase = process.env.PUBLIC_BACKEND_URL || 'https://scraper-tkop.onrender.com';
+  const failoverUrl = `${publicBase}/api/plivo/incoming-failover`;
 
-  if (!endpointUser) {
-    return res.type('text/xml').send('<Response><Speak>Admin dialer is offline.</Speak><Hangup/></Response>');
-  }
+  addLog(
+    `[Plivo] Incoming call from ${req.body?.From || 'Unknown'} -> Ringing Admin 1 (${failoverConfig.timeoutSec}s timeout)`
+  );
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Dial>
+  <Dial timeout="${failoverConfig.timeoutSec}" action="${escapeXml(failoverUrl)}" method="POST">
     <User>${escapeXml(adminEndpointUri)}</User>
+  </Dial>
+</Response>`;
+  return res.type('text/xml').send(xml);
+});
+
+// 3. Incoming Failover (Step 2): If Admin 1 missed/busy/offline, automatically route to Admin 2
+app.post('/api/plivo/incoming-failover', (req, res) => {
+  const dialStatus = String(req.body?.DialStatus || '').toLowerCase();
+  const bLegStatus = String(req.body?.DialBLegStatus || '').toLowerCase();
+  const bLegDuration = Number(req.body?.DialBLegDuration || 0);
+  const plivoNumber = process.env.PLIVO_NUMBER || '+918065581695';
+
+  // If Admin 1 answered and talked, end the call cleanly
+  if (bLegDuration > 0 || dialStatus === 'completed' || bLegStatus === 'completed') {
+    addLog(`[Plivo] Admin 1 completed the call (${bLegDuration}s). Ending.`);
+    return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
+  }
+
+  const admin2User = process.env.PLIVO_ADMIN2_USERNAME || 'mallquikadmin544482528383714';
+  const admin2Phone = failoverConfig.admin2Phone;
+
+  if (admin2Phone) {
+    addLog(`[Plivo] Admin 1 missed (${dialStatus || 'no-answer'}). Failover -> Admin 2 Phone (${admin2Phone})`);
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial callerId="${escapeXml(plivoNumber)}" timeout="25">
+    <Number>${escapeXml(admin2Phone)}</Number>
+  </Dial>
+  <Hangup/>
+</Response>`;
+    return res.type('text/xml').send(xml);
+  }
+
+  const admin2Uri = `sip:${admin2User}@phone.plivo.com`;
+  addLog(`[Plivo] Admin 1 missed (${dialStatus || 'no-answer'}). Failover -> Admin 2 Browser (${admin2Uri})`);
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial timeout="25">
+    <User>${escapeXml(admin2Uri)}</User>
   </Dial>
   <Hangup/>
 </Response>`;
