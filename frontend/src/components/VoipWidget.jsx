@@ -15,6 +15,14 @@ export default function VoipWidget({ apiBase = '' }) {
   const plivoRef = useRef(null);
 
   useEffect(() => {
+    fetch(`${apiBase}/api/plivo/admin-state`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'admin1', inCall: callState !== 'idle' }),
+    }).catch(() => {});
+  }, [apiBase, callState]);
+
+  useEffect(() => {
     if (callState !== 'connected') {
       setCallSeconds(0);
       return;
