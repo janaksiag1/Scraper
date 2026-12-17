@@ -20,7 +20,11 @@ export default function VoipWidget({ apiBase = '' }) {
     fetch(`${apiBase}/api/plivo/admin-state`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role: 'admin1', inCall: callState !== 'idle' }),
+      body: JSON.stringify({
+        role: 'admin1',
+        inCall: callState !== 'idle',
+        connected: callState === 'connected',
+      }),
     }).catch(() => {});
   }, [apiBase, callState]);
 

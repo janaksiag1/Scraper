@@ -224,17 +224,23 @@ function escapeXml(str = '') {
 
 let failoverConfig = {
   timeoutSec: 15,
-  admin2Phone: process.env.PLIVO_ADMIN2_PHONE || '',
+  admin2Phone: '',
 };
 let admin1Busy = false;
+let admin1Connected = false;
+let admin1LastConnectedAt = 0;
 
 app.post('/api/plivo/admin-state', (req, res) => {
-  const { role = 'admin1', inCall = false } = req.body || {};
+  const { role = 'admin1', inCall = false, connected = false } = req.body || {};
   if (role === 'admin1') {
     admin1Busy = Boolean(inCall);
-    addLog(`[Plivo] Admin 1 state -> ${admin1Busy ? 'BUSY (in call)' : 'AVAILABLE'}`);
+    admin1Connected = Boolean(connected);
+    if (connected) {
+      admin1LastConnectedAt = Date.now();
+    }
+    addLog(`[Plivo] Admin 1 state -> ${admin1Busy ? (admin1Connected ? 'IN CALL (connected)' : 'RINGING') : 'AVAILABLE'}`);
   }
-  res.json({ ok: true, admin1Busy });
+  res.json({ ok: true, admin1Busy, admin1Connected });
 });
 
 app.get('/api/plivo/config', (req, res) => {
@@ -337,16 +343,29 @@ app.post('/api/plivo/incoming-answer', (req, res) => {
   return res.type('text/xml').send(xml);
 });
 
-// 3. Incoming Failover (Step 2): If Admin 1 missed/busy/offline, automatically route to Admin 2
+// 3. Incoming Failover (Step 2): ONLY failover if Admin 1 did NOT answer (busy / no-answer / offline)
 app.post('/api/plivo/incoming-failover', (req, res) => {
+  const dialStatus = String(req.body?.DialStatus || '').toLowerCase();
   const bLegStatus = String(req.body?.DialBLegStatus || '').toLowerCase();
-  const bLegDuration = Number(req.body?.DialBLegDuration || 0);
+  const bLegDuration = Number(req.body?.DialBLegDuration || req.body?.Duration || 0);
   const bLegHangupCause = String(req.body?.DialBLegHangupCause || req.body?.DialHangupCause || '').toLowerCase();
   const plivoNumber = process.env.PLIVO_NUMBER || '+918065581695';
 
-  // Only stop if Admin 1 actually answered (duration > 0 or B-leg completed cleanly)
-  if (bLegDuration > 0 || (bLegStatus === 'completed' && bLegHangupCause === 'normal_clearing')) {
-    addLog(`[Plivo] Admin 1 call completed (${bLegDuration}s). Resetting Admin 1 dialer.`);
+  addLog(
+    `[Plivo] Failover check: dialStatus=${dialStatus}, bLegStatus=${bLegStatus}, bLegDur=${bLegDuration}, cause=${bLegHangupCause}, admin1Conn=${admin1Connected}`
+  );
+
+  // If Admin 1 actually answered (B-leg completed, duration > 0, or Admin 1 was connected), NEVER transfer to Admin 2!
+  const wasAnsweredByAdmin1 =
+    bLegStatus === 'completed' ||
+    bLegDuration > 0 ||
+    admin1Connected ||
+    (Date.now() - admin1LastConnectedAt < 10000 && bLegStatus !== 'busy' && bLegStatus !== 'no-answer');
+
+  if (wasAnsweredByAdmin1) {
+    admin1Connected = false;
+    admin1Busy = false;
+    addLog(`[Plivo] Admin 1 answered & call ended (${bLegDuration}s). Hanging up — NOT transferring to Admin 2.`);
     const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), targetRole: 'admin1', hangupCause: bLegHangupCause || 'completed' })}\n\n`;
     for (const client of sseClients) {
       client.write(payload);
@@ -354,21 +373,17 @@ app.post('/api/plivo/incoming-failover', (req, res) => {
     return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
   }
 
-  const admin2User = process.env.PLIVO_ADMIN2_USERNAME || 'mallquikadmin544482528383714';
-  const admin2Phone = failoverConfig.admin2Phone;
-
-  if (admin2Phone) {
-    addLog(`[Plivo] Admin 1 unavailable (bLeg=${bLegStatus || 'no-answer'}). Failover -> Admin 2 Phone (${admin2Phone})`);
-    const xml = `<?xml version="1.0" encoding="UTF-8"?>
-<Response>
-  <Dial callerId="${escapeXml(plivoNumber)}" dialMusic="real" timeout="25">
-    <Number>${escapeXml(admin2Phone)}</Number>
-  </Dial>
-  <Hangup/>
-</Response>`;
-    return res.type('text/xml').send(xml);
+  // If customer hung up before anyone answered (ORIGINATOR_CANCEL), don't ring Admin 2 either
+  if (bLegStatus === 'cancel' || bLegHangupCause === 'originator_cancel') {
+    addLog('[Plivo] Caller hung up before Admin 1 answered. Ending call.');
+    const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), targetRole: 'admin1', hangupCause: 'cancel' })}\n\n`;
+    for (const client of sseClients) {
+      client.write(payload);
+    }
+    return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
   }
 
+  const admin2User = process.env.PLIVO_ADMIN2_USERNAME || 'mallquikadmin544482528383714';
   const admin2Uri = `sip:${admin2User}@phone.plivo.com`;
   addLog(`[Plivo] Admin 1 unavailable (bLeg=${bLegStatus || 'no-answer'}). Failover -> Admin 2 Browser (${admin2Uri})`);
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

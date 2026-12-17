@@ -354,56 +354,15 @@ export default function Admin2DialerPage() {
             <div className="flex items-center gap-2 border border-emerald-200 bg-emerald-50 p-2.5 text-emerald-900">
               <span className="bg-emerald-700 px-2 py-0.5 font-mono-code text-[10px] font-bold text-white">2</span>
               <span>
-                If Admin 1 doesn&apos;t pick up in <strong>{timeoutSec}s</strong> (or is offline), call{' '}
-                <strong>automatically routes to Admin 2</strong>!
+                If Admin 1 is <strong>Busy</strong> or doesn&apos;t pick up in <strong>15s</strong>, call{' '}
+                <strong>automatically routes directly to this Admin 2 Browser</strong>!
               </span>
             </div>
+            <div className="border border-[#E5E5E5] bg-[#FAFAFA] p-3 text-[11px] text-[#737373]">
+              Failover is <strong>100% automatic</strong> — keep this tab open with microphone permission allowed to
+              receive overflow &amp; missed calls.
+            </div>
           </div>
-
-          <form onSubmit={handleSaveFailover} className="mt-5 space-y-3 border-t border-[#E5E5E5] pt-4 text-xs">
-            <div>
-              <label className="mb-1 flex items-center gap-1.5 font-semibold text-[#111111]">
-                <Clock className="h-3.5 w-3.5" />
-                Ring Admin 1 Timeout (seconds)
-              </label>
-              <input
-                type="number"
-                min={5}
-                max={45}
-                value={timeoutSec}
-                onChange={(e) => setTimeoutSec(Number(e.target.value))}
-                className="w-full border border-[#D4D4D4] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block font-semibold text-[#111111]">
-                Optional: 2nd Admin Mobile Number (Leave empty to ring this Admin 2 Browser)
-              </label>
-              <input
-                type="tel"
-                value={admin2Phone}
-                onChange={(e) => setAdmin2Phone(e.target.value)}
-                placeholder="+919876543210 (optional)"
-                className="w-full border border-[#D4D4D4] px-3 py-2 font-mono-code text-xs focus:border-[#111111] focus:outline-none"
-              />
-            </div>
-
-            <div className="flex items-center justify-between pt-1">
-              <button
-                type="submit"
-                disabled={savingConfig}
-                className="bg-[#111111] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2A2A2A] disabled:opacity-50"
-              >
-                {savingConfig ? 'Saving...' : 'Save Failover Settings'}
-              </button>
-              {savedMsg && (
-                <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                  <Check className="h-3.5 w-3.5" /> {savedMsg}
-                </span>
-              )}
-            </div>
-          </form>
         </section>
       </main>
     </div>
