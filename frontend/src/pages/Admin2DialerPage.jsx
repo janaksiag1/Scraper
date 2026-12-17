@@ -32,6 +32,11 @@ export default function Admin2DialerPage() {
   const [savedMsg, setSavedMsg] = useState('');
 
   const plivoRef = useRef(null);
+  const callStateRef = useRef('idle');
+
+  useEffect(() => {
+    callStateRef.current = callState;
+  }, [callState]);
 
   useEffect(() => {
     if (callState !== 'connected') {
@@ -63,8 +68,9 @@ export default function Admin2DialerPage() {
 
         const sdk = new window.Plivo({
           debug: 'ERROR',
-          permOnClick: true,
+          permOnClick: false,
           enableTracking: true,
+          closeProtection: false,
         });
 
         const resetCall = (msg = 'Admin 2 Online — Ready for Failover') => {
@@ -135,7 +141,11 @@ export default function Admin2DialerPage() {
     evt.onmessage = (e) => {
       try {
         const data = JSON.parse(e.data);
-        if (data.plivoCallEnded) {
+        if (
+          data.plivoCallEnded &&
+          (data.targetRole === 'admin2' || data.targetRole === 'all') &&
+          callStateRef.current !== 'idle'
+        ) {
           try {
             plivoRef.current?.client?.hangup();
           } catch {

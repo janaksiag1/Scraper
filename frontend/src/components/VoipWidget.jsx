@@ -13,8 +13,10 @@ export default function VoipWidget({ apiBase = '' }) {
   const [callSeconds, setCallSeconds] = useState(0);
 
   const plivoRef = useRef(null);
+  const callStateRef = useRef('idle');
 
   useEffect(() => {
+    callStateRef.current = callState;
     fetch(`${apiBase}/api/plivo/admin-state`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -52,8 +54,9 @@ export default function VoipWidget({ apiBase = '' }) {
 
         const sdk = new window.Plivo({
           debug: 'ERROR',
-          permOnClick: true,
+          permOnClick: false,
           enableTracking: true,
+          closeProtection: false,
         });
 
         sdk.client.on('onLogin', () => {
@@ -120,13 +123,17 @@ export default function VoipWidget({ apiBase = '' }) {
     };
   }, [apiBase]);
 
-  // Backup SSE listener: if phone cuts the call and Plivo hits /api/plivo/hangup, reset browser dialer immediately
+  // Backup SSE listener: if phone cuts the call and Plivo hits /api/plivo/hangup, reset Admin 1 dialer immediately
   useEffect(() => {
     const evt = new EventSource(`${apiBase}/api/sync-stream`);
     evt.onmessage = (e) => {
       try {
         const data = JSON.parse(e.data);
-        if (data.plivoCallEnded) {
+        if (
+          data.plivoCallEnded &&
+          (data.targetRole === 'admin1' || data.targetRole === 'all') &&
+          callStateRef.current !== 'idle'
+        ) {
           try {
             plivoRef.current?.client?.hangup();
           } catch {

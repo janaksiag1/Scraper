@@ -344,10 +344,10 @@ app.post('/api/plivo/incoming-failover', (req, res) => {
   const bLegHangupCause = String(req.body?.DialBLegHangupCause || req.body?.DialHangupCause || '').toLowerCase();
   const plivoNumber = process.env.PLIVO_NUMBER || '+918065581695';
 
-  // If Admin 1 answered and talked (or customer hung up after Admin 1 answered), end the call & notify browser immediately
+  // Only stop if Admin 1 actually answered (duration > 0 or B-leg completed cleanly)
   if (bLegDuration > 0 || (bLegStatus === 'completed' && bLegHangupCause === 'normal_clearing')) {
-    addLog(`[Plivo] Call completed (${bLegDuration}s). Ending & resetting browser dialer.`);
-    const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), hangupCause: bLegHangupCause || 'completed' })}\n\n`;
+    addLog(`[Plivo] Admin 1 call completed (${bLegDuration}s). Resetting Admin 1 dialer.`);
+    const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), targetRole: 'admin1', hangupCause: bLegHangupCause || 'completed' })}\n\n`;
     for (const client of sseClients) {
       client.write(payload);
     }
@@ -381,10 +381,38 @@ app.post('/api/plivo/incoming-failover', (req, res) => {
   return res.type('text/xml').send(xml);
 });
 
+// 4. Direct Incoming Answer for 2nd Plivo Number (+912269854342) -> Rings Admin 2 Browser directly
+app.post('/api/plivo/admin2-answer', (req, res) => {
+  const admin2User = process.env.PLIVO_ADMIN2_USERNAME || 'mallquikadmin544482528383714';
+  const admin2Uri = `sip:${admin2User}@phone.plivo.com`;
+  addLog(`[Plivo] Direct incoming call to Admin 2 from ${req.body?.From || 'Unknown'} -> ${admin2Uri}`);
+
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Dial dialMusic="real" timeout="25">
+    <User>${escapeXml(admin2Uri)}</User>
+  </Dial>
+  <Hangup/>
+</Response>`;
+  return res.type('text/xml').send(xml);
+});
+
 app.post('/api/plivo/hangup', (req, res) => {
   const cause = req.body?.HangupCause || 'completed';
-  addLog(`[Plivo] Call ended (${cause}, duration: ${req.body?.Duration || 0}s)`);
-  const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), hangupCause: cause })}\n\n`;
+  const toVal = String(req.body?.To || '');
+  const fromVal = String(req.body?.From || '');
+  const admin2User = process.env.PLIVO_ADMIN2_USERNAME || 'mallquikadmin544482528383714';
+  const admin1User = process.env.PLIVO_ENDPOINT_USERNAME || 'mallquikadmin206583586915711316459';
+
+  let targetRole = 'all';
+  if (toVal.includes(admin2User) || fromVal.includes(admin2User) || toVal.includes('912269854342')) {
+    targetRole = 'admin2';
+  } else if (toVal.includes(admin1User) || fromVal.includes(admin1User) || toVal.includes('918065581695')) {
+    targetRole = 'admin1';
+  }
+
+  addLog(`[Plivo] Call ended [${targetRole}] (${cause}, duration: ${req.body?.Duration || 0}s)`);
+  const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), targetRole, hangupCause: cause })}\n\n`;
   for (const client of sseClients) {
     client.write(payload);
   }
