@@ -250,6 +250,7 @@ app.post('/api/plivo/outbound-answer', (req, res) => {
   <Dial callerId="${escapeXml(plivoNumber)}">
     <Number>${escapeXml(cleanTo)}</Number>
   </Dial>
+  <Hangup/>
 </Response>`;
   return res.type('text/xml').send(xml);
 });
@@ -269,12 +270,18 @@ app.post('/api/plivo/incoming-answer', (req, res) => {
   <Dial>
     <User>${escapeXml(adminEndpointUri)}</User>
   </Dial>
+  <Hangup/>
 </Response>`;
   return res.type('text/xml').send(xml);
 });
 
 app.post('/api/plivo/hangup', (req, res) => {
-  addLog(`[Plivo] Call ended (${req.body?.HangupCause || 'completed'}, duration: ${req.body?.Duration || 0}s)`);
+  const cause = req.body?.HangupCause || 'completed';
+  addLog(`[Plivo] Call ended (${cause}, duration: ${req.body?.Duration || 0}s)`);
+  const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), hangupCause: cause })}\n\n`;
+  for (const client of sseClients) {
+    client.write(payload);
+  }
   res.status(200).send('OK');
 });
 

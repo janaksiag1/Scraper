@@ -72,20 +72,18 @@ export default function VoipWidget({ apiBase = '' }) {
           setStatus('In Call');
         });
 
-        sdk.client.on('onCallTerminated', () => {
+        const resetCall = (msg = 'Dialer Ready') => {
           if (!mounted) return;
           setCallState('idle');
           setMuted(false);
           setIncomingCaller('');
-          setStatus('Dialer Ready');
-        });
+          setStatus(msg);
+        };
 
-        sdk.client.on('onCallFailed', (cause) => {
-          if (!mounted) return;
-          setCallState('idle');
-          setMuted(false);
-          setStatus(`Call failed: ${cause || 'rejected'}`);
-        });
+        sdk.client.on('onCallTerminated', () => resetCall('Dialer Ready'));
+        sdk.client.on('onCallRejected', () => resetCall('Call rejected by phone'));
+        sdk.client.on('onCallFailed', (cause) => resetCall(`Call ended: ${cause || 'rejected'}`));
+        sdk.client.on('onIncomingCallCanceled', () => resetCall('Dialer Ready'));
 
         sdk.client.on('onIncomingCall', (callerName) => {
           if (!mounted) return;
@@ -93,13 +91,6 @@ export default function VoipWidget({ apiBase = '' }) {
           setCallState('incoming');
           setStatus('Incoming Call...');
           setOpen(true);
-        });
-
-        sdk.client.on('onIncomingCallCanceled', () => {
-          if (!mounted) return;
-          setIncomingCaller('');
-          setCallState('idle');
-          setStatus('Dialer Ready');
         });
 
         plivoRef.current = sdk;
@@ -119,6 +110,30 @@ export default function VoipWidget({ apiBase = '' }) {
         // ignore cleanup errors
       }
     };
+  }, [apiBase]);
+
+  // Backup SSE listener: if phone cuts the call and Plivo hits /api/plivo/hangup, reset browser dialer immediately
+  useEffect(() => {
+    const evt = new EventSource(`${apiBase}/api/sync-stream`);
+    evt.onmessage = (e) => {
+      try {
+        const data = JSON.parse(e.data);
+        if (data.plivoCallEnded) {
+          try {
+            plivoRef.current?.client?.hangup();
+          } catch {
+            // ignore
+          }
+          setCallState('idle');
+          setMuted(false);
+          setIncomingCaller('');
+          setStatus('Dialer Ready');
+        }
+      } catch {
+        // ignore
+      }
+    };
+    return () => evt.close();
   }, [apiBase]);
 
   function handleCall(e) {
