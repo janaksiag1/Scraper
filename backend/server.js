@@ -344,9 +344,13 @@ app.post('/api/plivo/incoming-failover', (req, res) => {
   const bLegHangupCause = String(req.body?.DialBLegHangupCause || req.body?.DialHangupCause || '').toLowerCase();
   const plivoNumber = process.env.PLIVO_NUMBER || '+918065581695';
 
-  // Only stop if Admin 1 actually answered (duration > 0 or B-leg completed cleanly)
+  // If Admin 1 answered and talked (or customer hung up after Admin 1 answered), end the call & notify browser immediately
   if (bLegDuration > 0 || (bLegStatus === 'completed' && bLegHangupCause === 'normal_clearing')) {
-    addLog(`[Plivo] Admin 1 completed the call (${bLegDuration}s). Ending.`);
+    addLog(`[Plivo] Call completed (${bLegDuration}s). Ending & resetting browser dialer.`);
+    const payload = `data: ${JSON.stringify({ plivoCallEnded: Date.now(), hangupCause: bLegHangupCause || 'completed' })}\n\n`;
+    for (const client of sseClients) {
+      client.write(payload);
+    }
     return res.type('text/xml').send('<?xml version="1.0" encoding="UTF-8"?><Response><Hangup/></Response>');
   }
 
